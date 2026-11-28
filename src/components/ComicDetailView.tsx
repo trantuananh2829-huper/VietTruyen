@@ -1,0 +1,444 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDownUp,
+  ArrowLeft,
+  Bookmark,
+  BookmarkCheck,
+  Check,
+  CheckCircle2,
+  Download,
+  Eye,
+  Heart,
+  Loader2,
+  Play,
+  RefreshCw,
+  Search,
+  Trash2,
+  WifiOff,
+} from 'lucide-react';
+import type {
+  ComicDetail,
+  DownloadProgress,
+  Genre,
+  HistoryEntry,
+  OfflineChapterMeta,
+} from '../types';
+import { fetchComicDetail, proxyImageUrl } from '../lib/api';
+import { getOfflineComic } from '../lib/storage';
+
+interface ComicDetailViewProps {
+  slug: string;
+  isFavorite: boolean;
+  historyEntry?: HistoryEntry;
+  offlineChapters: OfflineChapterMeta[];
+  downloads: Record<string, DownloadProgress>;
+  onBack: () => void;
+  onToggleFavorite: (comic: ComicDetail) => void;
+  onOpenChapter: (chapterSlug: string, comic: ComicDetail) => void;
+  onDownloadChapter: (chapterSlug: string, comic: ComicDetail) => void;
+  onDeleteOfflineChapter: (chapterSlug: string) => void;
+  onSelectGenre: (genre: Genre) => void;
+}
+
+export function ComicDetailView({
+  slug,
+  isFavorite,
+  historyEntry,
+  offlineChapters,
+  downloads,
+  onBack,
+  onToggleFavorite,
+  onOpenChapter,
+  onDownloadChapter,
+  onDeleteOfflineChapter,
+  onSelectGenre,
+}: ComicDetailViewProps) {
+  const [comic, setComic] = useState<ComicDetail | null>(null);
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [chapQuery, setChapQuery] = useState('');
+  const [sortAsc, setSortAsc] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setLoading(true);
+    setError('');
+    setOfflineMode(false);
+
+    fetchComicDetail(slug, ctrl.signal)
+      .then((data) => {
+        if (ctrl.signal.aborted) return;
+        setComic(data);
+        setLoading(false);
+      })
+      .catch(async (err) => {
+        if (ctrl.signal.aborted) return;
+        const cached = await getOfflineComic(slug);
+        if (cached) {
+          setComic({
+            slug: cached.slug,
+            title: cached.title,
+            altNames: '',
+            cover: cached.coverBlob ? URL.createObjectURL(cached.coverBlob) : cached.coverUrl,
+            author: cached.author,
+            status: cached.status,
+            likes: '',
+            follows: '',
+            views: '',
+            genres: cached.genres,
+            description: cached.description,
+            chapters: cached.chapters,
+          });
+          setOfflineMode(true);
+          setLoading(false);
+          return;
+        }
+        setError(err instanceof Error ? err.message : 'Không thể tải thông tin truyện');
+        setLoading(false);
+      });
+
+    return () => ctrl.abort();
+  }, [slug, reloadKey]);
+
+  const offlineSet = useMemo(() => {
+    return new Set(offlineChapters.filter((c) => c.comicSlug === slug).map((c) => c.chapterSlug));
+  }, [offlineChapters, slug]);
+
+  const readSet = useMemo(() => new Set(historyEntry?.readChapters || []), [historyEntry]);
+
+  const filteredChapters = useMemo(() => {
+    if (!comic) return [];
+    const list = sortAsc ? [...comic.chapters].reverse() : comic.chapters;
+    const q = chapQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((c) => c.name.toLowerCase().includes(q) || c.slug.toLowerCase().includes(q));
+  }, [comic, chapQuery, sortAsc]);
+
+  const firstChapter = comic && comic.chapters.length > 0 ? comic.chapters[comic.chapters.length - 1] : null;
+  const primaryChapterSlug = historyEntry?.chapterSlug || firstChapter?.slug || '';
+  const primaryLabel = historyEntry
+    ? `Đọc tiếp ${historyEntry.chapterName}`
+    : firstChapter
+      ? `Đọc từ đầu (${firstChapter.name})`
+      : 'Chưa có chương';
+
+  const toggleSelectChapter = (chapSlug: string) => {
+    setSelectedSlugs((prev) =>
+      prev.includes(chapSlug) ? prev.filter((s) => s !== chapSlug) : [...prev, chapSlug]
+    );
+  };
+
+  const downloadSelected = () => {
+    if (!comic) return;
+    for (const chapSlug of selectedSlugs) {
+      if (!offlineSet.has(chapSlug)) {
+        onDownloadChapter(chapSlug, comic);
+      }
+    }
+    setSelectedSlugs([]);
+    setSelectMode(false);
+  };
+
+  return (
+    <div className="screen detail-screen">
+      <header className="top-bar detail-top-bar">
+        <button type="button" className="icon-btn" onClick={onBack} aria-label="Quay lại">
+          <ArrowLeft size={21} />
+        </button>
+        <h1 className="detail-top-title">{comic?.title || 'Chi tiết truyện'}</h1>
+        {comic && (
+          <button
+            type="button"
+            className={`icon-btn ${isFavorite ? 'accent-text' : ''}`}
+            onClick={() => onToggleFavorite(comic)}
+            aria-label={isFavorite ? 'Bỏ theo dõi' : 'Theo dõi'}
+          >
+            {isFavorite ? <BookmarkCheck size={21} /> : <Bookmark size={21} />}
+          </button>
+        )}
+      </header>
+
+      <div className="screen-content detail-content">
+        {loading ? (
+          <div className="center-loader">
+            <Loader2 size={28} className="spin" />
+            <span>Đang tải thông tin truyện...</span>
+          </div>
+        ) : error || !comic ? (
+          <div className="empty-box">
+            <p>{error || 'Không tìm thấy truyện'}</p>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => setReloadKey((k) => k + 1)}
+            >
+              <RefreshCw size={15} />
+              Thử lại
+            </button>
+          </div>
+        ) : (
+          <>
+            {offlineMode && (
+              <div className="offline-banner-inline">
+                <WifiOff size={15} />
+                Đang xem dữ liệu đã lưu trên máy. Chỉ mở được các chương đã tải.
+              </div>
+            )}
+
+            <div className="detail-hero">
+              <div
+                className="detail-backdrop"
+                style={{ backgroundImage: `url("${proxyImageUrl(comic.cover)}")` }}
+              />
+              <div className="detail-hero-inner">
+                <img
+                  src={proxyImageUrl(comic.cover)}
+                  alt={comic.title}
+                  className="detail-poster"
+                />
+                <div className="detail-meta">
+                  <h2>{comic.title}</h2>
+                  {comic.altNames && <p className="detail-alt">{comic.altNames}</p>}
+                  <div className="detail-tags-inline">
+                    <span className="status-pill">{comic.status}</span>
+                    <span className="muted-sm">{comic.author}</span>
+                  </div>
+                  {(comic.views || comic.follows) && (
+                    <div className="detail-stats">
+                      {comic.views && (
+                        <span>
+                          <Eye size={13} /> {comic.views}
+                        </span>
+                      )}
+                      {comic.follows && (
+                        <span>
+                          <Heart size={13} /> {comic.follows}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="detail-cta-row">
+              <button
+                type="button"
+                className="btn-primary flex-1"
+                disabled={!primaryChapterSlug}
+                onClick={() => primaryChapterSlug && onOpenChapter(primaryChapterSlug, comic)}
+              >
+                <Play size={17} fill="currentColor" />
+                {primaryLabel}
+              </button>
+              <button
+                type="button"
+                className={`btn-secondary ${isFavorite ? 'btn-fav-active' : ''}`}
+                onClick={() => onToggleFavorite(comic)}
+              >
+                {isFavorite ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}
+                {isFavorite ? 'Đã theo dõi' : 'Theo dõi'}
+              </button>
+            </div>
+
+            {comic.genres.length > 0 && (
+              <div className="chip-wrap detail-genres">
+                {comic.genres.map((g) => {
+                  const idMatch = g.slug.match(/-(\d+)$/);
+                  return (
+                    <button
+                      key={g.slug}
+                      type="button"
+                      className="chip"
+                      onClick={() =>
+                        onSelectGenre({ id: idMatch ? idMatch[1] : '', slug: g.slug, name: g.name })
+                      }
+                    >
+                      {g.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {comic.description && (
+              <div className="detail-desc-card">
+                <p className={descExpanded ? 'detail-desc' : 'detail-desc detail-desc-clamped'}>
+                  {comic.description}
+                </p>
+                {comic.description.length > 180 && (
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() => setDescExpanded((v) => !v)}
+                  >
+                    {descExpanded ? 'Thu gọn' : 'Xem thêm'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <section className="chapter-section">
+              <div className="chapter-toolbar">
+                <h3>Danh sách chương ({comic.chapters.length})</h3>
+                <div className="chapter-toolbar-actions">
+                  {!offlineMode && (
+                    <button
+                      type="button"
+                      className={`mini-pill ${selectMode ? 'mini-pill-active' : ''}`}
+                      onClick={() => {
+                        setSelectMode((v) => !v);
+                        setSelectedSlugs([]);
+                      }}
+                    >
+                      <Download size={14} />
+                      {selectMode ? 'Hủy chọn' : 'Tải nhiều'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="mini-pill"
+                    onClick={() => setSortAsc((v) => !v)}
+                  >
+                    <ArrowDownUp size={14} />
+                    {sortAsc ? 'Cũ → Mới' : 'Mới → Cũ'}
+                  </button>
+                </div>
+              </div>
+
+              {selectMode && (
+                <div className="batch-bar">
+                  <span>Đã chọn {selectedSlugs.length} chương</span>
+                  <div className="batch-bar-actions">
+                    <button
+                      type="button"
+                      className="text-btn"
+                      onClick={() =>
+                        setSelectedSlugs(
+                          filteredChapters
+                            .filter((c) => !offlineSet.has(c.slug))
+                            .slice(0, 10)
+                            .map((c) => c.slug)
+                        )
+                      }
+                    >
+                      Chọn 10 chương
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      disabled={selectedSlugs.length === 0}
+                      onClick={downloadSelected}
+                    >
+                      Tải về ({selectedSlugs.length})
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {comic.chapters.length > 12 && (
+                <div className="chap-search-wrap">
+                  <Search size={15} />
+                  <input
+                    type="text"
+                    value={chapQuery}
+                    onChange={(e) => setChapQuery(e.target.value)}
+                    placeholder="Tìm số chương (vd: 100)..."
+                    className="chap-search-input"
+                  />
+                </div>
+              )}
+
+              <div className="chapter-list">
+                {filteredChapters.map((ch) => {
+                  const isRead = readSet.has(ch.slug);
+                  const isCurrent = historyEntry?.chapterSlug === ch.slug;
+                  const isOffline = offlineSet.has(ch.slug);
+                  const dl = downloads[ch.slug];
+                  const isChecked = selectedSlugs.includes(ch.slug);
+
+                  return (
+                    <div
+                      key={ch.slug}
+                      className={`chapter-row ${isRead ? 'chapter-row-read' : ''} ${
+                        isCurrent ? 'chapter-row-current' : ''
+                      }`}
+                    >
+                      {selectMode && (
+                        <button
+                          type="button"
+                          className={`check-box ${isChecked ? 'check-box-on' : ''}`}
+                          onClick={() => toggleSelectChapter(ch.slug)}
+                          aria-label={`Chọn ${ch.name}`}
+                        >
+                          {isChecked && <Check size={14} />}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        className="chapter-row-main"
+                        disabled={offlineMode && !isOffline}
+                        onClick={() =>
+                          selectMode
+                            ? toggleSelectChapter(ch.slug)
+                            : onOpenChapter(ch.slug, comic)
+                        }
+                      >
+                        <div className="chapter-name-line">
+                          <span className="chapter-name">{ch.name}</span>
+                          {isCurrent && <span className="tag-reading">Đang đọc</span>}
+                          {isOffline && (
+                            <span className="tag-offline">
+                              <WifiOff size={10} /> Offline
+                            </span>
+                          )}
+                        </div>
+                        {ch.updatedAt && <span className="chapter-date">{ch.updatedAt}</span>}
+                      </button>
+
+                      {!selectMode && (
+                        <div className="chapter-row-action">
+                          {dl && dl.status === 'downloading' ? (
+                            <span className="dl-progress-pill">
+                              <Loader2 size={13} className="spin" />
+                              {dl.total > 0 ? `${dl.done}/${dl.total}` : '...'}
+                            </span>
+                          ) : isOffline ? (
+                            <button
+                              type="button"
+                              className="icon-btn-ghost offline-done-btn"
+                              onClick={() => onDeleteOfflineChapter(ch.slug)}
+                              title="Đã tải offline — nhấn để xóa"
+                            >
+                              <CheckCircle2 size={17} className="success-icon" />
+                              <Trash2 size={14} className="hover-trash" />
+                            </button>
+                          ) : !offlineMode ? (
+                            <button
+                              type="button"
+                              className="icon-btn-ghost"
+                              onClick={() => onDownloadChapter(ch.slug, comic)}
+                              title="Tải chương để đọc offline"
+                            >
+                              <Download size={17} />
+                            </button>
+                          ) : null}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

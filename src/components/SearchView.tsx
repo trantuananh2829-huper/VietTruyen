@@ -1,0 +1,224 @@
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { Clock, Search, Trash2, X } from 'lucide-react';
+import type { ComicSummary, Genre, SuggestItem } from '../types';
+import { fetchSearchComics, fetchSuggestions, proxyImageUrl } from '../lib/api';
+import { addRecentSearch, clearRecentSearches, loadRecentSearches } from '../lib/storage';
+import { ComicCard } from './ComicCard';
+
+interface SearchViewProps {
+  genres: Genre[];
+  offlineCounts: Record<string, number>;
+  onOpenComic: (slug: string) => void;
+  onPickGenre: (genre: Genre) => void;
+}
+
+export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: SearchViewProps) {
+  const [input, setInput] = useState('');
+  const [submittedQuery, setSubmittedQuery] = useState('');
+  const [suggestions, setSuggestions] = useState<SuggestItem[]>([]);
+  const [results, setResults] = useState<ComicSummary[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [recent, setRecent] = useState<string[]>(() => loadRecentSearches());
+  const suggestAbortRef = useRef<AbortController | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const trimmed = input.trim();
+    if (trimmed.length < 2 || trimmed === submittedQuery) {
+      setSuggestions([]);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      suggestAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      suggestAbortRef.current = ctrl;
+      fetchSuggestions(trimmed, ctrl.signal)
+        .then((items) => {
+          if (!ctrl.signal.aborted) setSuggestions(items.slice(0, 8));
+        })
+        .catch(() => {});
+    }, 280);
+
+    return () => window.clearTimeout(timer);
+  }, [input, submittedQuery]);
+
+  const runSearch = (rawTerm: string) => {
+    const term = rawTerm.trim();
+    if (!term) return;
+    setInput(term);
+    setSubmittedQuery(term);
+    setSuggestions([]);
+    setRecent(addRecentSearch(term));
+
+    searchAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    searchAbortRef.current = ctrl;
+
+    setLoading(true);
+    setError('');
+    fetchSearchComics(term, 1, ctrl.signal)
+      .then((res) => {
+        if (ctrl.signal.aborted) return;
+        setResults(res.items);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (ctrl.signal.aborted) return;
+        setError(err instanceof Error ? err.message : 'Tìm kiếm thất bại');
+        setLoading(false);
+      });
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    runSearch(input);
+  };
+
+  const clearInput = () => {
+    setInput('');
+    setSubmittedQuery('');
+    setResults([]);
+    setSuggestions([]);
+    setError('');
+  };
+
+  return (
+    <div className="screen">
+      <header className="top-bar search-top-bar">
+        <form className="search-form" onSubmit={handleSubmit}>
+          <Search size={18} className="search-icon" />
+          <input
+            type="search"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Tìm tên truyện, tác giả..."
+            className="search-input"
+            enterKeyHint="search"
+            autoComplete="off"
+          />
+          {input && (
+            <button type="button" className="search-clear" onClick={clearInput} aria-label="Xóa">
+              <X size={16} />
+            </button>
+          )}
+        </form>
+      </header>
+
+      <div className="screen-content">
+        {suggestions.length > 0 && (
+          <div className="suggest-list">
+            {suggestions.map((item) => (
+              <button
+                key={item.slug}
+                type="button"
+                className="suggest-row"
+                onClick={() => onOpenComic(item.slug)}
+              >
+                <img src={proxyImageUrl(item.cover)} alt={item.title} className="suggest-thumb" />
+                <div className="suggest-meta">
+                  <strong>{item.title}</strong>
+                  {item.altTitle && <span className="suggest-alt">{item.altTitle}</span>}
+                  {item.latestChapter && <span className="suggest-chap">{item.latestChapter}</span>}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {submittedQuery ? (
+          <>
+            <div className="section-head">
+              <h2>Kết quả cho “{submittedQuery}”</h2>
+              {!loading && <span className="muted-sm">{results.length} truyện</span>}
+            </div>
+
+            {error ? (
+              <div className="empty-box">
+                <p>{error}</p>
+              </div>
+            ) : loading ? (
+              <div className="comic-grid">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="comic-skeleton">
+                    <div className="skeleton-box" />
+                    <div className="skeleton-line" />
+                  </div>
+                ))}
+              </div>
+            ) : results.length === 0 ? (
+              <div className="empty-box">
+                <p>Không tìm thấy truyện nào khớp từ khóa.</p>
+              </div>
+            ) : (
+              <div className="comic-grid">
+                {results.map((comic) => (
+                  <ComicCard
+                    key={comic.slug}
+                    comic={comic}
+                    offlineCount={offlineCounts[comic.slug]}
+                    onSelect={onOpenComic}
+                  />
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {recent.length > 0 && (
+              <section className="block-section">
+                <div className="section-head">
+                  <h2>Tìm kiếm gần đây</h2>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() => {
+                      clearRecentSearches();
+                      setRecent([]);
+                    }}
+                  >
+                    <Trash2 size={14} />
+                    Xóa
+                  </button>
+                </div>
+                <div className="chip-wrap">
+                  {recent.map((term) => (
+                    <button
+                      key={term}
+                      type="button"
+                      className="chip"
+                      onClick={() => runSearch(term)}
+                    >
+                      <Clock size={13} />
+                      {term}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            <section className="block-section">
+              <div className="section-head">
+                <h2>Duyệt theo thể loại</h2>
+                <span className="muted-sm">{genres.length} thể loại</span>
+              </div>
+              <div className="genre-grid">
+                {genres.map((g) => (
+                  <button
+                    key={g.slug}
+                    type="button"
+                    className="genre-tile"
+                    onClick={() => onPickGenre(g)}
+                  >
+                    {g.name}
+                  </button>
+                ))}
+              </div>
+            </section>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,294 @@
+import type {
+  AppSettings,
+  ComicDetail,
+  FavoriteEntry,
+  HistoryEntry,
+  OfflineChapterMeta,
+  OfflineChapterRecord,
+  OfflineComicRecord,
+} from '../types';
+import { fetchChapterContent, proxyImageUrl } from './api';
+
+const KEYS = {
+  favorites: 'vt_favorites_v1',
+  history: 'vt_history_v1',
+  recentSearches: 'vt_recent_searches_v1',
+  settings: 'vt_settings_v1',
+};
+
+const DEFAULT_SETTINGS: AppSettings = {
+  theme: 'dark',
+  readerWidth: 'full',
+  showPageBadge: true,
+  autoNextChapter: false,
+};
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota errors on lightweight metadata
+  }
+}
+
+export function loadSettings(): AppSettings {
+  return { ...DEFAULT_SETTINGS, ...readJson<Partial<AppSettings>>(KEYS.settings, {}) };
+}
+
+export function saveSettings(settings: AppSettings): void {
+  writeJson(KEYS.settings, settings);
+}
+
+export function loadFavorites(): FavoriteEntry[] {
+  return readJson<FavoriteEntry[]>(KEYS.favorites, []);
+}
+
+export function saveFavorites(list: FavoriteEntry[]): void {
+  writeJson(KEYS.favorites, list);
+}
+
+export function loadHistory(): HistoryEntry[] {
+  return readJson<HistoryEntry[]>(KEYS.history, []);
+}
+
+export function saveHistory(list: HistoryEntry[]): void {
+  writeJson(KEYS.history, list);
+}
+
+export function loadRecentSearches(): string[] {
+  return readJson<string[]>(KEYS.recentSearches, []);
+}
+
+export function addRecentSearch(term: string): string[] {
+  const clean = term.trim();
+  if (!clean) return loadRecentSearches();
+  const next = [clean, ...loadRecentSearches().filter((t) => t.toLowerCase() !== clean.toLowerCase())].slice(0, 10);
+  writeJson(KEYS.recentSearches, next);
+  return next;
+}
+
+export function clearRecentSearches(): void {
+  writeJson(KEYS.recentSearches, []);
+}
+
+// --- IndexedDB for Offline Chapters & Comics ---
+
+const DB_NAME = 'viettruyen-offline-db';
+const DB_VERSION = 1;
+const STORE_CHAPTERS = 'chapters';
+const STORE_COMICS = 'comics';
+
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+function openDb(): Promise<IDBDatabase> {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_CHAPTERS)) {
+        const store = db.createObjectStore(STORE_CHAPTERS, { keyPath: 'chapterSlug' });
+        store.createIndex('comicSlug', 'comicSlug', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORE_COMICS)) {
+        db.createObjectStore(STORE_COMICS, { keyPath: 'slug' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbPromise;
+}
+
+function idbReq<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+export async function getOfflineChapter(chapterSlug: string): Promise<OfflineChapterRecord | undefined> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_CHAPTERS, 'readonly');
+  return idbReq(tx.objectStore(STORE_CHAPTERS).get(chapterSlug));
+}
+
+export async function listOfflineChaptersMeta(): Promise<OfflineChapterMeta[]> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_CHAPTERS, 'readonly');
+  const all = (await idbReq(tx.objectStore(STORE_CHAPTERS).getAll())) as OfflineChapterRecord[];
+  return all
+    .map(({ images: _images, ...meta }) => meta)
+    .sort((a, b) => b.downloadedAt - a.downloadedAt);
+}
+
+export async function getOfflineComic(slug: string): Promise<OfflineComicRecord | undefined> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_COMICS, 'readonly');
+  return idbReq(tx.objectStore(STORE_COMICS).get(slug));
+}
+
+export async function listOfflineComics(): Promise<OfflineComicRecord[]> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_COMICS, 'readonly');
+  return (await idbReq(tx.objectStore(STORE_COMICS).getAll())) as OfflineComicRecord[];
+}
+
+export async function saveOfflineComic(comic: ComicDetail): Promise<void> {
+  let coverBlob: Blob | undefined;
+  if (comic.cover) {
+    try {
+      const res = await fetch(proxyImageUrl(comic.cover));
+      if (res.ok) coverBlob = await res.blob();
+    } catch {
+      // optional cover blob
+    }
+  }
+  const db = await openDb();
+  const tx = db.transaction(STORE_COMICS, 'readwrite');
+  const record: OfflineComicRecord = {
+    slug: comic.slug,
+    title: comic.title,
+    coverUrl: comic.cover,
+    coverBlob,
+    author: comic.author,
+    status: comic.status,
+    genres: comic.genres,
+    description: comic.description,
+    chapters: comic.chapters,
+    savedAt: Date.now(),
+  };
+  await idbReq(tx.objectStore(STORE_COMICS).put(record));
+}
+
+export async function deleteOfflineChapter(chapterSlug: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_CHAPTERS, 'readwrite');
+  await idbReq(tx.objectStore(STORE_CHAPTERS).delete(chapterSlug));
+}
+
+export async function deleteOfflineComic(comicSlug: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([STORE_CHAPTERS, STORE_COMICS], 'readwrite');
+  const chapStore = tx.objectStore(STORE_CHAPTERS);
+  const all = (await idbReq(chapStore.index('comicSlug').getAllKeys(comicSlug))) as IDBValidKey[];
+  for (const key of all) {
+    chapStore.delete(key);
+  }
+  tx.objectStore(STORE_COMICS).delete(comicSlug);
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function clearAllOfflineData(): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([STORE_CHAPTERS, STORE_COMICS], 'readwrite');
+  tx.objectStore(STORE_CHAPTERS).clear();
+  tx.objectStore(STORE_COMICS).clear();
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function fetchImageBlobWithFallback(url: string, fallbackUrl?: string): Promise<Blob> {
+  const tryFetch = async (target: string) => {
+    const res = await fetch(proxyImageUrl(target));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    if (!blob.size) throw new Error('Empty image');
+    return blob;
+  };
+
+  try {
+    return await tryFetch(url);
+  } catch (err) {
+    if (fallbackUrl && fallbackUrl !== url) {
+      return await tryFetch(fallbackUrl);
+    }
+    throw err;
+  }
+}
+
+export async function downloadChapterOffline(
+  chapterSlug: string,
+  comicInfo: { slug: string; title: string; cover: string; detail?: ComicDetail },
+  onProgress?: (done: number, total: number) => void
+): Promise<OfflineChapterMeta> {
+  const chapter = await fetchChapterContent(chapterSlug);
+  const total = chapter.images.length;
+  onProgress?.(0, total);
+
+  const blobs: Blob[] = new Array(total);
+  let completed = 0;
+  let nextIdx = 0;
+  const concurrency = 3;
+
+  const worker = async () => {
+    while (nextIdx < total) {
+      const current = nextIdx++;
+      const img = chapter.images[current];
+      blobs[current] = await fetchImageBlobWithFallback(img.url, img.fallbackUrl);
+      completed++;
+      onProgress?.(completed, total);
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
+
+  const totalBytes = blobs.reduce((sum, b) => sum + b.size, 0);
+  const record: OfflineChapterRecord = {
+    chapterSlug: chapter.chapterSlug,
+    comicSlug: comicInfo.slug || chapter.comicSlug,
+    comicTitle: comicInfo.title || chapter.comicTitle,
+    comicCoverUrl: comicInfo.cover,
+    chapterTitle: chapter.chapterTitle,
+    prevChapter: chapter.prevChapter,
+    nextChapter: chapter.nextChapter,
+    pageCount: total,
+    totalBytes,
+    downloadedAt: Date.now(),
+    images: blobs,
+  };
+
+  const db = await openDb();
+  const tx = db.transaction(STORE_CHAPTERS, 'readwrite');
+  await idbReq(tx.objectStore(STORE_CHAPTERS).put(record));
+
+  if (comicInfo.detail) {
+    await saveOfflineComic(comicInfo.detail);
+  }
+
+  const { images: _imgs, ...meta } = record;
+  return meta;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function formatRelativeTime(timestamp: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (diffSec < 60) return 'Vừa xong';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} phút trước`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} giờ trước`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay < 30) return `${diffDay} ngày trước`;
+  return new Date(timestamp).toLocaleDateString('vi-VN');
+}

@@ -1,0 +1,89 @@
+import type {
+  ChapterContent,
+  ComicDetail,
+  ComicListResponse,
+  Genre,
+  SuggestItem,
+} from '../types';
+
+export function proxyImageUrl(url?: string): string {
+  if (!url) return '';
+  if (url.startsWith('blob:') || url.startsWith('data:') || url.startsWith('/api/')) {
+    return url;
+  }
+  return `/api/image?url=${encodeURIComponent(url)}`;
+}
+
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal });
+  if (!res.ok) {
+    let msg = `Lỗi máy chủ (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.error) msg = body.error;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function fetchGenres(signal?: AbortSignal): Promise<Genre[]> {
+  const data = await fetchJson<{ genres: Genre[] }>('/api/genres', signal);
+  return data.genres;
+}
+
+export async function fetchComicList(
+  params: {
+    tab?: string;
+    genre?: string;
+    categories?: string[];
+    status?: string;
+    sort?: string;
+    country?: string;
+    page?: number;
+  },
+  signal?: AbortSignal
+): Promise<ComicListResponse> {
+  const qs = new URLSearchParams();
+  if (params.tab) qs.set('tab', params.tab);
+  if (params.genre) qs.set('genre', params.genre);
+  if (params.categories && params.categories.length > 0) {
+    qs.set('categories', params.categories.join(','));
+  }
+  if (params.status) qs.set('status', params.status);
+  if (params.sort) qs.set('sort', params.sort);
+  if (params.country) qs.set('country', params.country);
+  qs.set('page', String(params.page || 1));
+  return fetchJson<ComicListResponse>(`/api/list?${qs.toString()}`, signal);
+}
+
+export async function fetchSearchComics(
+  query: string,
+  page = 1,
+  signal?: AbortSignal
+): Promise<ComicListResponse> {
+  const qs = new URLSearchParams({ q: query, page: String(page) });
+  return fetchJson<ComicListResponse>(`/api/search?${qs.toString()}`, signal);
+}
+
+export async function fetchSuggestions(
+  query: string,
+  signal?: AbortSignal
+): Promise<SuggestItem[]> {
+  const qs = new URLSearchParams({ q: query });
+  const data = await fetchJson<{ items: SuggestItem[] }>(`/api/suggest?${qs.toString()}`, signal);
+  return data.items;
+}
+
+export async function fetchComicDetail(slug: string, signal?: AbortSignal): Promise<ComicDetail> {
+  return fetchJson<ComicDetail>(`/api/comic/${encodeURIComponent(slug)}`, signal);
+}
+
+export async function fetchChapterContent(
+  chapterSlug: string,
+  signal?: AbortSignal
+): Promise<ChapterContent> {
+  return fetchJson<ChapterContent>(`/api/chapter/${encodeURIComponent(chapterSlug)}`, signal);
+}
