@@ -150,15 +150,15 @@ app.get('/api/image', async (req, res) => {
     const buffer = Buffer.from(arrayBuf);
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Length', String(buffer.length));
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
     return res.send(buffer);
   } catch {
     return res.status(502).end();
   }
 });
 
-// Serve production build when available
-if (fs.existsSync(DIST_DIR)) {
+// Serve production build locally; Vercel serves dist/ via CDN
+if (!process.env.VERCEL && fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
   app.get('*', (req, res) => {
     if (req.path.startsWith('/api/')) {
@@ -181,10 +181,14 @@ function getLanAddresses() {
   return addrs;
 }
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`VietTruyen server running on http://localhost:${PORT}`);
-  const lans = getLanAddresses();
-  if (lans.length > 0) {
-    console.log(`Android LAN access: http://${lans[0]}:${PORT}`);
-  }
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`VietTruyen server running on http://localhost:${PORT}`);
+    const lans = getLanAddresses();
+    if (lans.length > 0) {
+      console.log(`Android LAN access: http://${lans[0]}:${PORT}`);
+    }
+  });
+}
+
+export default app;
