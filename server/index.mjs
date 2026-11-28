@@ -55,6 +55,7 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/genres', async (_req, res) => {
   try {
     const genres = await getGenres();
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
     res.json({ genres });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to load genres' });
@@ -72,6 +73,7 @@ app.get('/api/list', async (req, res) => {
       country: typeof req.query.country === 'string' ? req.query.country : '',
       page: typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1,
     });
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
     res.json(data);
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to load list' });
@@ -83,6 +85,7 @@ app.get('/api/search', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const page = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
     const data = await searchComics(q, page);
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
     res.json(data);
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'Search failed' });
@@ -93,6 +96,7 @@ app.get('/api/suggest', async (req, res) => {
   try {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const items = await suggestComics(q);
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120');
     res.json({ items });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'Suggest failed' });
@@ -102,6 +106,7 @@ app.get('/api/suggest', async (req, res) => {
 app.get('/api/comic/:slug', async (req, res) => {
   try {
     const data = await getComicDetail(req.params.slug);
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
     res.json(data);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Comic load failed';
@@ -112,6 +117,7 @@ app.get('/api/comic/:slug', async (req, res) => {
 app.get('/api/chapter/:chapterSlug', async (req, res) => {
   try {
     const data = await getChapterDetail(req.params.chapterSlug);
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=1800, stale-while-revalidate=86400');
     res.json(data);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Chapter load failed';

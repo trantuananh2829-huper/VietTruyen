@@ -1,14 +1,50 @@
 import * as cheerio from 'cheerio';
+import { Impit } from 'impit';
 
-export const BASE_URL = 'https://truyenqqko.com';
+export const BASE_URL = (process.env.UPSTREAM_BASE_URL || 'https://truyenqqko.com').replace(/\/+$/, '');
+const UPSTREAM_PROXY_URL = process.env.UPSTREAM_PROXY_URL || undefined;
+const BROWSER_PROFILES = ['chrome', 'firefox'];
+
+function createClient(browser) {
+  return new Impit({
+    browser,
+    timeout: 15000,
+    ...(UPSTREAM_PROXY_URL ? { proxyUrl: UPSTREAM_PROXY_URL } : {}),
+  });
+}
+
+let activeProfile = 0;
+let client = createClient(BROWSER_PROFILES[activeProfile]);
 
 const DEFAULT_HEADERS = {
-  'User-Agent':
-    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
   'Accept-Language': 'vi-VN,vi;q=0.9,en-US;q=0.8',
   Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
   Referer: `${BASE_URL}/`,
 };
+
+function getReaderProxyUrl(url) {
+  const parsed = new URL(url);
+  return `https://r.jina.ai/http://${parsed.host}${parsed.pathname}${parsed.search}`;
+}
+
+async function upstreamFetch(url, options = {}) {
+  let res = await client.fetch(url, options);
+  if (res.status === 403 && BROWSER_PROFILES.length > 1) {
+    activeProfile = (activeProfile + 1) % BROWSER_PROFILES.length;
+    client = createClient(BROWSER_PROFILES[activeProfile]);
+    res = await client.fetch(url, options);
+  }
+
+  // Vercel's shared IPs can be blocked by the upstream Cloudflare layer.
+  if (res.status === 403 && (!options.method || options.method === 'GET')) {
+    return fetch(getReaderProxyUrl(url), {
+      headers: { Accept: 'text/html', 'X-Respond-With': 'html' },
+      signal: AbortSignal.timeout(20000),
+    });
+  }
+
+  return res;
+}
 
 const cache = new Map();
 let sessionCookie = '';
@@ -32,17 +68,25 @@ function setCached(key, value, ttlMs) {
   cache.set(key, { value, expiresAt: Date.now() + ttlMs });
 }
 
+function readSetCookies(headers) {
+  if (typeof headers.getSetCookie === 'function') {
+    const list = headers.getSetCookie();
+    if (list.length > 0) return list;
+  }
+  const raw = headers.get('set-cookie');
+  return raw ? raw.split(/,(?=\s*[^;=,\s]+=)/) : [];
+}
+
 async function ensureSessionCookie(force = false) {
   if (!force && sessionCookie && Date.now() - sessionCookieFetchedAt < 20 * 60 * 1000) {
     return sessionCookie;
   }
-  const res = await fetch(`${BASE_URL}/doc-truyen`, {
+  const res = await upstreamFetch(`${BASE_URL}/doc-truyen`, {
     headers: DEFAULT_HEADERS,
-    signal: AbortSignal.timeout(15000),
   });
-  const setCookies = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
+  const setCookies = readSetCookies(res.headers);
   if (setCookies.length > 0) {
-    sessionCookie = setCookies.map((c) => c.split(';')[0]).join('; ');
+    sessionCookie = setCookies.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
     sessionCookieFetchedAt = Date.now();
   }
   return sessionCookie;
@@ -55,10 +99,7 @@ async function fetchHtml(path, { useCookie = false } = {}) {
     const cookie = await ensureSessionCookie();
     if (cookie) headers.Cookie = cookie;
   }
-  const res = await fetch(url, {
-    headers,
-    signal: AbortSignal.timeout(15000),
-  });
+  const res = await upstreamFetch(url, { headers });
   if (!res.ok) {
     throw new Error(`Upstream error ${res.status} for ${path}`);
   }
@@ -66,9 +107,8 @@ async function fetchHtml(path, { useCookie = false } = {}) {
   // Retry once with refreshed cookie if search returns empty body
   if (useCookie && text.length === 0) {
     const freshCookie = await ensureSessionCookie(true);
-    const retry = await fetch(url, {
+    const retry = await upstreamFetch(url, {
       headers: { ...DEFAULT_HEADERS, Cookie: freshCookie },
-      signal: AbortSignal.timeout(15000),
     });
     return retry.text();
   }
@@ -301,8 +341,8 @@ export async function suggestComics(query) {
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
-  const body = new URLSearchParams({ search: q, type: '0' });
-  const res = await fetch(`${BASE_URL}/frontend/search/search`, {
+  const body = new URLSearchParams({ search: q, type: '0' }).toString();
+  const res = await upstreamFetch(`${BASE_URL}/frontend/search/search`, {
     method: 'POST',
     headers: {
       ...DEFAULT_HEADERS,
@@ -310,7 +350,6 @@ export async function suggestComics(query) {
       'X-Requested-With': 'XMLHttpRequest',
     },
     body,
-    signal: AbortSignal.timeout(10000),
   });
 
   if (!res.ok) return [];
