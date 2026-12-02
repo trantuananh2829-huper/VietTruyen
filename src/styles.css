@@ -2667,3 +2667,148 @@ body {
 .home-top-bar .top-bar-actions {
   align-self: flex-end;
 }
+
+/* === Animate UI motion (gói `motion`) — chỉ thêm mới, 02/12/2026 ===
+   Không đổi màu/font/layout sẵn có. Mọi chuyển động chỉ dùng
+   transform/opacity; xem presets dùng chung ở src/lib/anim.tsx. */
+
+/* Pill trượt (layoutId) cho nav dưới, segmented tabs, tab xếp hạng, theme */
+.nav-item,
+.seg-btn,
+.theme-opt,
+.tab-pill {
+  position: relative;
+}
+
+.anim-pill {
+  position: absolute;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.anim-pill-nav {
+  inset: 5px 6px;
+  background: var(--accent-soft);
+  border-radius: 16px;
+}
+
+/* Nền pill mang màu active; nút active để nền trong suốt để pill trượt thấy được */
+.anim-pill-solid {
+  inset: 0;
+  background: var(--accent);
+}
+
+.seg-btn-active,
+.tab-pill-active,
+.theme-opt-active {
+  background: transparent;
+}
+
+.anim-pill-content {
+  position: relative;
+  z-index: 1;
+}
+
+.anim-pill-content-col {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.anim-pill-content-row {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Vòng focus cho ô tìm kiếm: nở dần khi focus vào input */
+.search-form {
+  transition: border-color 0.2s ease-out, box-shadow 0.2s ease-out;
+}
+
+.search-form:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.chap-search-input {
+  transition: border-color 0.2s ease-out, box-shadow 0.2s ease-out;
+}
+
+.chap-search-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: none;
+}
+
+/* Công tắc bật/tắt (Switch trong src/lib/anim.tsx):
+   checkbox gốc giữ nguyên để label + bàn phím vẫn hoạt động,
+   chỉ ẩn đi và vẽ track + núm trượt bằng motion. */
+.toggle-row,
+.popover-toggle {
+  position: relative;
+}
+
+.anim-switch-input {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  width: 42px;
+  height: 26px;
+  margin: 0;
+  transform: translateY(-50%);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.anim-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 42px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  border: 2px solid var(--ink);
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  transition: background-color 0.2s ease-out, border-color 0.2s ease-out;
+}
+
+.anim-switch[data-on] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.anim-switch-knob {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.anim-switch-input:focus-visible + .anim-switch {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Tôn trọng prefers-reduced-motion: tắt các transition/animation thêm mới.
+   Bản thân các component motion cũng đã dùng useReducedMotion để không animate. */
+@media (prefers-reduced-motion: reduce) {
+  .anim-pill,
+  .anim-switch,
+  .anim-switch-knob,
+  .search-form,
+  .chap-search-input {
+    transition: none !important;
+    animation: none !important;
+  }
+}

@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Flame, WifiOff } from './icons';
 import type { ComicSummary } from '../types';
 import { proxyImageUrl } from '../lib/api';
+import { fadeUp, spring } from '../lib/anim';
 
 interface ComicCardProps {
   comic: ComicSummary;
@@ -25,6 +27,7 @@ function teenTimeAgo(raw?: string): string {
 export function ComicCard({ comic, badgeText, offlineCount, eager, onSelect }: ComicCardProps) {
   const [useFallback, setUseFallback] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const reduced = useReducedMotion();
 
   const src = useFallback && comic.fallbackCover
     ? proxyImageUrl(comic.fallbackCover)
@@ -38,20 +41,28 @@ export function ComicCard({ comic, badgeText, offlineCount, eager, onSelect }: C
       : '';
 
   return (
-    <button
+    <motion.button
       type="button"
       className="comic-card"
       onClick={() => onSelect(comic.slug)}
       aria-label={comic.title}
+      // Stagger child: variants propagate from the parent Stagger grid.
+      // Extra `hover` key lifts the card and scales the cover via propagation.
+      variants={{ ...fadeUp, hover: { y: -4 } }}
+      whileHover={reduced ? undefined : 'hover'}
+      whileTap={reduced ? undefined : { scale: 0.97 }}
+      transition={spring}
     >
       <div className="comic-cover-wrap">
         {!imgFailed && src ? (
-          <img
+          <motion.img
             src={src}
             alt={comic.title}
             loading={eager ? 'eager' : 'lazy'}
             decoding="async"
             className="comic-cover"
+            variants={{ hover: { scale: 1.06 } }}
+            transition={spring}
             onError={() => {
               if (!useFallback && comic.fallbackCover && comic.fallbackCover !== comic.cover) {
                 setUseFallback(true);
@@ -85,6 +96,6 @@ export function ComicCard({ comic, badgeText, offlineCount, eager, onSelect }: C
         )}
       </div>
       <div className="comic-title">{comic.title}</div>
-    </button>
+    </motion.button>
   );
 }

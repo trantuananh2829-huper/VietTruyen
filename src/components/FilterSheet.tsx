@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Item, Pressable, SheetMotion, Stagger } from '../lib/anim';
 import { RotateCcw, X } from './icons';
 import type { FilterState, Genre } from '../types';
 
@@ -50,8 +51,6 @@ export function FilterSheet({ open, genres, value, onApply, onClose }: FilterShe
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
-
   const toggleCategory = (id: string) => {
     setDraft((prev) => ({
       ...prev,
@@ -66,71 +65,67 @@ export function FilterSheet({ open, genres, value, onApply, onClose }: FilterShe
   };
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+    <SheetMotion open={open} onClose={onClose} panelProps={{ role: 'dialog', 'aria-modal': true }}>
         <div className="sheet-handle" />
         <div className="sheet-header">
           <h2>Lọc nè</h2>
           <div className="sheet-header-actions">
-            <button type="button" className="icon-btn-ghost" onClick={reset} title="Đặt lại">
+            <Pressable className="icon-btn-ghost" onClick={reset} title="Đặt lại">
               <RotateCcw size={18} />
-            </button>
-            <button type="button" className="icon-btn-ghost" onClick={onClose} title="Đóng">
+            </Pressable>
+            <Pressable className="icon-btn-ghost" onClick={onClose} title="Đóng">
               <X size={20} />
-            </button>
+            </Pressable>
           </div>
         </div>
 
-        <div className="sheet-body">
-          <section className="filter-group">
+        <Stagger className="sheet-body" stagger={0.04}>
+          <Item as="section" className="filter-group">
             <h3>Tình trạng</h3>
             <div className="chip-wrap">
               {STATUS_OPTIONS.map((opt) => (
-                <button
+                <Pressable
                   key={opt.value}
-                  type="button"
                   className={`chip ${draft.status === opt.value ? 'chip-active' : ''}`}
                   onClick={() => setDraft((p) => ({ ...p, status: opt.value }))}
                 >
                   {opt.label}
-                </button>
+                </Pressable>
               ))}
             </div>
-          </section>
+          </Item>
 
-          <section className="filter-group">
+          <Item as="section" className="filter-group">
             <h3>Sắp xếp</h3>
             <div className="chip-wrap">
               {SORT_OPTIONS.map((opt) => (
-                <button
+                <Pressable
                   key={opt.value}
-                  type="button"
                   className={`chip ${draft.sort === opt.value ? 'chip-active' : ''}`}
                   onClick={() => setDraft((p) => ({ ...p, sort: opt.value }))}
                 >
                   {opt.label}
-                </button>
+                </Pressable>
               ))}
             </div>
-          </section>
+          </Item>
 
-          <section className="filter-group">
+          <Item as="section" className="filter-group">
             <h3>Quốc gia</h3>
             <div className="chip-wrap">
               {COUNTRY_OPTIONS.map((opt) => (
-                <button
+                <Pressable
                   key={opt.value}
-                  type="button"
                   className={`chip ${draft.country === opt.value ? 'chip-active' : ''}`}
                   onClick={() => setDraft((p) => ({ ...p, country: opt.value }))}
                 >
                   {opt.label}
-                </button>
+                </Pressable>
               ))}
             </div>
-          </section>
+          </Item>
 
-          <section className="filter-group">
+          <Item as="section" className="filter-group">
             <h3>
               Thể loại {draft.categories.length > 0 ? `(${draft.categories.length})` : ''}
             </h3>
@@ -138,25 +133,23 @@ export function FilterSheet({ open, genres, value, onApply, onClose }: FilterShe
               {genres
                 .filter((g) => g.id)
                 .map((g) => (
-                  <button
+                  <Pressable
                     key={g.slug}
-                    type="button"
                     className={`chip ${draft.categories.includes(g.id) ? 'chip-active' : ''}`}
                     onClick={() => toggleCategory(g.id)}
                   >
                     {g.name}
-                  </button>
+                  </Pressable>
                 ))}
             </div>
-          </section>
-        </div>
+          </Item>
+        </Stagger>
 
         <div className="sheet-footer">
-          <button type="button" className="btn-secondary" onClick={reset}>
+          <Pressable className="btn-secondary" onClick={reset}>
             Xóa lọc
-          </button>
-          <button
-            type="button"
+          </Pressable>
+          <Pressable
             className="btn-primary"
             onClick={() => {
               onApply(draft);
@@ -164,9 +157,8 @@ export function FilterSheet({ open, genres, value, onApply, onClose }: FilterShe
             }}
           >
             Áp dụng
-          </button>
+          </Pressable>
         </div>
-      </div>
-    </div>
+    </SheetMotion>
   );
 }

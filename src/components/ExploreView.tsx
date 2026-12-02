@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Item, Pressable, Stagger, fadeUp, spring } from '../lib/anim';
 import { ArrowCurve, ChevronLeft, ChevronRight, Flame, Moon, Play, RefreshCw, SlidersHorizontal, Sun, X } from './icons';
 import type { ComicSummary, FilterState, Genre, HistoryEntry } from '../types';
 import { fetchComicList, proxyImageUrl } from '../lib/api';
@@ -176,33 +178,37 @@ export function ExploreView({
       <header className="top-bar home-top-bar">
         <img className="brand-banner" src={BRAND_BANNER} alt="ViệtTruyện" />
         <div className="top-bar-actions">
-          <button
-            type="button"
+          <Pressable
             className={`icon-pill ${filterCount > 0 ? 'icon-pill-active' : ''}`}
             onClick={() => setFilterOpen(true)}
             aria-label="Bộ lọc"
           >
             <SlidersHorizontal size={17} />
             <span>Lọc nè{filterCount > 0 ? ` (${filterCount})` : ''}</span>
-          </button>
-          <button
-            type="button"
+          </Pressable>
+          <Pressable
             className="icon-btn"
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'}
           >
             {theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
-          </button>
+          </Pressable>
         </div>
       </header>
 
       <div className="screen-content">
         {latestHistory && (
-          <div className="resume-banner">
-            <button
-              type="button"
+          <motion.div
+            className="resume-banner"
+            variants={fadeUp}
+            initial="hidden"
+            animate="show"
+          >
+            <Pressable
               className="resume-banner-main"
               onClick={() => onResumeChapter(latestHistory.chapterSlug)}
+              hoverScale={1}
+              tapScale={0.98}
             >
               <img
                 src={proxyImageUrl(latestHistory.cover)}
@@ -224,21 +230,27 @@ export function ExploreView({
               <span className="resume-play">
                 <Play size={16} fill="currentColor" />
               </span>
-            </button>
-          </div>
+            </Pressable>
+          </motion.div>
         )}
 
         {latestHistory && (
-          <div className="resume-note">
+          <motion.div
+            className="resume-note"
+            variants={fadeUp}
+            initial="hidden"
+            animate="show"
+          >
             đọc tiếp đi, hay lắm đó <ArrowCurve size={18} />
-          </div>
+          </motion.div>
         )}
 
-        <div className="h-scroll tabs-strip" role="tablist">
+        <Stagger className="h-scroll tabs-strip" stagger={0.04} role="tablist">
           {RANK_TABS.map((t) => {
             const isActive = !selectedGenre && !hasFilter && activeTab === t.id;
             return (
-              <button
+              <Item
+                as="button"
                 key={t.id}
                 type="button"
                 role="tab"
@@ -246,16 +258,24 @@ export function ExploreView({
                 className={`tab-pill ${isActive ? 'tab-pill-active' : ''}`}
                 onClick={() => handleSelectTab(t.id)}
               >
-                {t.label}
-              </button>
+                {isActive && (
+                  <motion.span
+                    layoutId="rank-tab-pill"
+                    className="anim-pill anim-pill-solid"
+                    transition={spring}
+                  />
+                )}
+                <span className="anim-pill-content">{t.label}</span>
+              </Item>
             );
           })}
-        </div>
+        </Stagger>
 
         {quickGenres.length > 0 && (
-          <div className="h-scroll genre-strip">
+          <Stagger className="h-scroll genre-strip" stagger={0.03}>
             {quickGenres.map((g) => (
-              <button
+              <Item
+                as="button"
                 key={g.slug}
                 type="button"
                 className={`genre-mini ${selectedGenre?.slug === g.slug ? 'genre-mini-active' : ''}`}
@@ -274,13 +294,20 @@ export function ExploreView({
                 }}
               >
                 {g.name}
-              </button>
+              </Item>
             ))}
-          </div>
+          </Stagger>
         )}
 
-        {(selectedGenre || hasFilter) && (
-          <div className="active-filter-bar">
+        <AnimatePresence>
+          {(selectedGenre || hasFilter) && (
+            <motion.div
+              className="active-filter-bar"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+            >
             <span>
               {[
                 selectedGenre ? `Thể loại: ${selectedGenre.name}` : '',
@@ -289,8 +316,7 @@ export function ExploreView({
                 .filter(Boolean)
                 .join(' • ')}
             </span>
-            <button
-              type="button"
+            <Pressable
               className="clear-filter-btn"
               onClick={() => {
                 onClearGenre();
@@ -299,12 +325,20 @@ export function ExploreView({
             >
               <X size={14} />
               Xóa lọc
-            </button>
-          </div>
-        )}
+            </Pressable>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {staleData && !loading && items.length > 0 && (
-          <div className="stale-note">Đang hiển thị dữ liệu đã lưu — nguồn truyện đang bận.</div>
+          <motion.div
+            className="stale-note"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.2 }}
+          >
+            Đang hiển thị dữ liệu đã lưu — nguồn truyện đang bận.
+          </motion.div>
         )}
 
         {error ? (
@@ -315,14 +349,13 @@ export function ExploreView({
                 ? 'Nguồn truyện đang bận — bấm Thử lại để tải lại danh sách.'
                 : 'Bạn đang ngoại tuyến — vào mục Thư viện → Đã tải để đọc truyện offline.'}
             </p>
-            <button
-              type="button"
+            <Pressable
               className="btn-primary"
               onClick={() => setReloadKey((k) => k + 1)}
             >
               <RefreshCw size={15} />
               Thử lại
-            </button>
+            </Pressable>
           </div>
         ) : loading ? (
           <div className="comic-grid">
@@ -339,7 +372,7 @@ export function ExploreView({
           </div>
         ) : (
           <>
-            <div className="comic-grid">
+            <Stagger className="comic-grid" stagger={0.04}>
               {items.map((comic, idx) => (
                 <ComicCard
                   key={comic.slug}
@@ -349,11 +382,10 @@ export function ExploreView({
                   onSelect={onOpenComic}
                 />
               ))}
-            </div>
+            </Stagger>
 
             <div className="pagination-bar">
-              <button
-                type="button"
+              <Pressable
                 className="page-btn"
                 disabled={page <= 1}
                 onClick={() => {
@@ -363,12 +395,11 @@ export function ExploreView({
               >
                 <ChevronLeft size={18} />
                 Trang trước
-              </button>
+              </Pressable>
               <span className="page-indicator">
                 Trang {page} / {Math.max(page, totalPages)}
               </span>
-              <button
-                type="button"
+              <Pressable
                 className="page-btn"
                 disabled={!hasNext}
                 onClick={() => {
@@ -378,7 +409,7 @@ export function ExploreView({
               >
                 Trang sau
                 <ChevronRight size={18} />
-              </button>
+              </Pressable>
             </div>
           </>
         )}

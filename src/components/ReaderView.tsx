@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { Pressable, SheetMotion, Switch, spring } from '../lib/anim';
 import { ArrowLeft, Check, CheckCircle2, ChevronLeft, ChevronRight, Download, List, Loader2, Megaphone, Moon, RefreshCw, Settings2, Sun, WifiOff, X } from './icons';
 import type {
   AppSettings,
@@ -75,6 +77,7 @@ function ReaderPageImage({
   const [promoCollapsed, setPromoCollapsed] = useState(false);
   const [promoChecked, setPromoChecked] = useState(false);
   const elRef = useRef<HTMLDivElement | null>(null);
+  const reduced = useReducedMotion();
 
   // Trang quảng cáo của nhóm dịch thường là banner ngang nằm ở 2 trang đầu
   // hoặc trang cuối của chương — thu gọn lại, người đọc bấm để xem nếu muốn.
@@ -133,17 +136,20 @@ function ReaderPageImage({
   };
 
   return (
-    <div
+    <motion.div
       ref={elRef}
       className="reader-page-wrap"
       data-chapter={chapterSlug}
       data-page={image.index}
+      initial={reduced ? false : { opacity: 0, y: 12 }}
+      whileInView={reduced ? undefined : { opacity: 1, y: 0 }}
+      viewport={{ once: true, margin: '-5% 0px' }}
+      transition={{ duration: 0.3, ease: 'easeOut' }}
     >
       {failed ? (
         <div className="reader-img-error">
           <p>Không tải được trang {image.index + 1}</p>
-          <button
-            type="button"
+          <Pressable
             className="btn-secondary btn-sm"
             onClick={(e) => {
               e.stopPropagation();
@@ -152,7 +158,7 @@ function ReaderPageImage({
           >
             <RefreshCw size={14} />
             Tải lại ({retryCount})
-          </button>
+          </Pressable>
         </div>
       ) : promoCollapsed ? (
         <button
@@ -177,7 +183,7 @@ function ReaderPageImage({
           onError={handleError}
         />
       )}
-    </div>
+    </motion.div>
   );
 }
 
@@ -207,6 +213,7 @@ export function ReaderView({
   const [scrollPercent, setScrollPercent] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
   const [activeSlug, setActiveSlug] = useState(chapterSlug);
+  const reduced = useReducedMotion();
 
   const chaptersRef = useRef<LoadedChapter[]>([]);
   const activeSlugRef = useRef(chapterSlug);
@@ -656,16 +663,17 @@ export function ReaderView({
 
   return (
     <div className="reader-root">
-      {/* Top Floating HUD */}
+      {/* Top Floating HUD — auto-hide animation already lives in CSS
+          (.reader-hud transition on transform/opacity); kept as-is. */}
       <header className={`reader-hud reader-hud-top ${hudVisible ? 'hud-show' : 'hud-hide'}`}>
-        <button
-          type="button"
+        <Pressable
           className="reader-icon-btn"
           onClick={() => onBack(activeChapter?.comicSlug)}
           aria-label="Quay lại"
+          hoverScale={1}
         >
           <ArrowLeft size={21} />
-        </button>
+        </Pressable>
 
         <div className="reader-title-block" onClick={() => setDrawerOpen(true)}>
           <strong className="reader-comic-title">
@@ -683,8 +691,7 @@ export function ReaderView({
 
         <div className="reader-top-actions">
           {activeChapter && !activeChapter.isOffline && (
-            <button
-              type="button"
+            <Pressable
               className="reader-icon-btn"
               disabled={isDownloaded || activeDownload?.status === 'downloading'}
               onClick={() =>
@@ -697,6 +704,7 @@ export function ReaderView({
                 })
               }
               title={isDownloaded ? 'Đã tải offline' : 'Tải chương này'}
+              hoverScale={1}
             >
               {activeDownload?.status === 'downloading' ? (
                 <Loader2 size={18} className="spin" />
@@ -705,10 +713,9 @@ export function ReaderView({
               ) : (
                 <Download size={19} />
               )}
-            </button>
+            </Pressable>
           )}
-          <button
-            type="button"
+          <Pressable
             className="reader-icon-btn"
             onClick={() =>
               onUpdateSettings({
@@ -717,17 +724,18 @@ export function ReaderView({
               })
             }
             aria-label="Đổi màu nền"
+            hoverScale={1}
           >
             {settings.theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
-          </button>
-          <button
-            type="button"
+          </Pressable>
+          <Pressable
             className="reader-icon-btn"
             onClick={() => setDrawerOpen(true)}
             aria-label="Danh sách chương"
+            hoverScale={1}
           >
             <List size={20} />
-          </button>
+          </Pressable>
         </div>
       </header>
 
@@ -749,24 +757,26 @@ export function ReaderView({
         ) : error && chapters.length === 0 ? (
           <div className="reader-state-box" onClick={(e) => e.stopPropagation()}>
             <p>{error || 'Không thể tải chương'}</p>
-            <button
-              type="button"
+            <Pressable
               className="btn-primary"
               onClick={() => setReloadKey((k) => k + 1)}
             >
               <RefreshCw size={15} />
               Thử lại
-            </button>
+            </Pressable>
           </div>
         ) : (
           <>
             {chapters.map((ch, idx) => (
-              <section
+              <motion.section
                 key={ch.chapterSlug}
                 className="reader-chapter-section"
                 ref={(el) => {
                   sectionRefs.current.set(ch.chapterSlug, el);
                 }}
+                initial={reduced ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, ease: 'easeOut' }}
               >
                 {idx > 0 && (
                   <div className="chapter-seam" aria-hidden="true">
@@ -784,95 +794,109 @@ export function ReaderView({
                     />
                   ))}
                 </div>
-              </section>
+              </motion.section>
             ))}
 
             {/* Thẻ kết chương: chỉ hiện khi hết truyện, tắt đọc liền mạch,
                 hoặc nối chương sau thất bại */}
             {showEndCard && lastChapter && (
-              <div className="reader-end-card" onClick={(e) => e.stopPropagation()}>
+              <motion.div
+                className="reader-end-card"
+                onClick={(e) => e.stopPropagation()}
+                initial={reduced ? false : { opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.25, ease: 'easeOut' }}
+              >
                 <p className="reader-end-label">Hết {lastChapter.chapterTitle}</p>
                 <div className="reader-end-actions">
-                  <button
-                    type="button"
+                  <Pressable
                     className="btn-secondary"
                     disabled={!activeChapter?.prevChapter}
                     onClick={goToPrevChapter}
                   >
                     <ChevronLeft size={18} />
                     Chương trước
-                  </button>
-                  <button
-                    type="button"
+                  </Pressable>
+                  <Pressable
                     className="btn-primary"
                     disabled={!lastChapter.nextChapter}
                     onClick={goToNextChapter}
                   >
                     {lastChapter.nextChapter ? 'Chương tiếp theo' : 'Đã là chương mới nhất'}
                     {lastChapter.nextChapter && <ChevronRight size={18} />}
-                  </button>
+                  </Pressable>
                 </div>
-              </div>
+              </motion.div>
             )}
           </>
         )}
       </main>
 
       {/* Quick Reader Settings Popover */}
-      {quickSettingsOpen && hudVisible && (
-        <div className="reader-popover" onClick={(e) => e.stopPropagation()}>
-          <div className="reader-popover-head">
-            <strong>Tùy chỉnh đọc</strong>
-            <button
-              type="button"
-              className="icon-btn-ghost"
-              onClick={() => setQuickSettingsOpen(false)}
-            >
-              <X size={16} />
-            </button>
-          </div>
-          <label className="popover-toggle">
-            <span>Tràn viền ngang</span>
-            <input
-              type="checkbox"
-              checked={settings.readerWidth === 'full'}
-              onChange={(e) =>
-                onUpdateSettings({
-                  ...settings,
-                  readerWidth: e.target.checked ? 'full' : 'compact',
-                })
-              }
-            />
-          </label>
-          <label className="popover-toggle">
-            <span>Hiện số trang</span>
-            <input
-              type="checkbox"
-              checked={settings.showPageBadge}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, showPageBadge: e.target.checked })
-              }
-            />
-          </label>
-          <label className="popover-toggle">
-            <span>Đọc liền mạch (tự nối chương sau)</span>
-            <input
-              type="checkbox"
-              checked={settings.autoNextChapter}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, autoNextChapter: e.target.checked })
-              }
-            />
-          </label>
-        </div>
-      )}
+      <AnimatePresence>
+        {quickSettingsOpen && hudVisible && (
+          <motion.div
+            className="reader-popover"
+            onClick={(e) => e.stopPropagation()}
+            initial={{ opacity: 0, scale: 0.95, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 8 }}
+            transition={spring}
+          >
+            <div className="reader-popover-head">
+              <strong>Tùy chỉnh đọc</strong>
+              <Pressable
+                className="icon-btn-ghost"
+                onClick={() => setQuickSettingsOpen(false)}
+                hoverScale={1}
+              >
+                <X size={16} />
+              </Pressable>
+            </div>
+            <label className="popover-toggle">
+              <span>Tràn viền ngang</span>
+              <Switch
+                checked={settings.readerWidth === 'full'}
+                onChange={(on) =>
+                  onUpdateSettings({ ...settings, readerWidth: on ? 'full' : 'compact' })
+                }
+                label="Tràn viền ngang"
+              />
+            </label>
+            <label className="popover-toggle">
+              <span>Hiện số trang</span>
+              <Switch
+                checked={settings.showPageBadge}
+                onChange={(on) => onUpdateSettings({ ...settings, showPageBadge: on })}
+                label="Hiện số trang"
+              />
+            </label>
+            <label className="popover-toggle">
+              <span>Đọc liền mạch (tự nối chương sau)</span>
+              <Switch
+                checked={settings.autoNextChapter}
+                onChange={(on) => onUpdateSettings({ ...settings, autoNextChapter: on })}
+                label="Đọc liền mạch"
+              />
+            </label>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Subtle corner page indicator when HUD is hidden */}
-      {settings.showPageBadge && !hudVisible && activeChapter && activeChapter.images.length > 0 && (
-        <div className="floating-page-badge">
-          {currentPage + 1} / {activeChapter.images.length} • {Math.round(scrollPercent)}%
-        </div>
-      )}
+      <AnimatePresence>
+        {settings.showPageBadge && !hudVisible && activeChapter && activeChapter.images.length > 0 && (
+          <motion.div
+            className="floating-page-badge"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+          >
+            {currentPage + 1} / {activeChapter.images.length} • {Math.round(scrollPercent)}%
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Bottom Floating HUD */}
       <footer className={`reader-hud reader-hud-bottom ${hudVisible ? 'hud-show' : 'hud-hide'}`}>
@@ -892,92 +916,89 @@ export function ReaderView({
         )}
 
         <div className="reader-bottom-controls">
-          <button
-            type="button"
+          <Pressable
             className="reader-nav-btn"
             disabled={!activeChapter?.prevChapter}
             onClick={goToPrevChapter}
+            hoverScale={1}
           >
             <ChevronLeft size={19} />
             <span>Trước</span>
-          </button>
+          </Pressable>
 
-          <button
-            type="button"
+          <Pressable
             className="reader-nav-btn"
             onClick={() => setDrawerOpen(true)}
+            hoverScale={1}
           >
             <List size={18} />
             <span>Chương</span>
-          </button>
+          </Pressable>
 
-          <button
-            type="button"
+          <Pressable
             className={`reader-nav-btn ${quickSettingsOpen ? 'accent-text' : ''}`}
             onClick={() => setQuickSettingsOpen((v) => !v)}
+            hoverScale={1}
           >
             <Settings2 size={18} />
             <span>Tùy chỉnh</span>
-          </button>
+          </Pressable>
 
-          <button
-            type="button"
+          <Pressable
             className="reader-nav-btn"
             disabled={!activeChapter?.nextChapter}
             onClick={goToNextChapter}
+            hoverScale={1}
           >
             <ChevronRight size={19} />
             <span>Sau</span>
-          </button>
+          </Pressable>
         </div>
       </footer>
 
       {/* Chapter List Drawer */}
-      {drawerOpen && (
-        <div className="sheet-backdrop" onClick={() => setDrawerOpen(false)}>
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-handle" />
-            <div className="sheet-header">
-              <h2>Chọn chương ({chaptersList.length})</h2>
-              <button
-                type="button"
-                className="icon-btn-ghost"
-                onClick={() => setDrawerOpen(false)}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <div className="sheet-body chapter-drawer-list">
-              {chaptersList.length === 0 ? (
-                <p className="muted-sm">Đang tải danh sách chương...</p>
-              ) : (
-                chaptersList.map((ch) => {
-                  const active = ch.slug === activeSlug;
-                  const offline = offlineChapters.some((o) => o.chapterSlug === ch.slug);
-                  const isRead = historyEntry?.readChapters?.includes(ch.slug) ?? false;
-                  return (
-                    <button
-                      key={ch.slug}
-                      type="button"
-                      className={`drawer-chap-row ${active ? 'drawer-chap-active' : ''} ${
-                        isRead && !active ? 'drawer-chap-read' : ''
-                      }`}
-                      onClick={() => openChapterFromDrawer(ch.slug)}
-                    >
-                      <span>{ch.name}</span>
-                      <span className="drawer-chap-right">
-                        {isRead && !active && <Check size={13} className="drawer-chap-check" />}
-                        {offline && <WifiOff size={12} />}
-                        {ch.updatedAt}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
+      <SheetMotion open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+        <div className="sheet-handle" />
+        <div className="sheet-header">
+          <h2>Chọn chương ({chaptersList.length})</h2>
+          <Pressable
+            className="icon-btn-ghost"
+            onClick={() => setDrawerOpen(false)}
+            hoverScale={1}
+          >
+            <X size={20} />
+          </Pressable>
         </div>
-      )}
+        <div className="sheet-body chapter-drawer-list">
+          {chaptersList.length === 0 ? (
+            <p className="muted-sm">Đang tải danh sách chương...</p>
+          ) : (
+            chaptersList.map((ch) => {
+              const active = ch.slug === activeSlug;
+              const offline = offlineChapters.some((o) => o.chapterSlug === ch.slug);
+              const isRead = historyEntry?.readChapters?.includes(ch.slug) ?? false;
+              return (
+                <motion.button
+                  key={ch.slug}
+                  type="button"
+                  className={`drawer-chap-row ${active ? 'drawer-chap-active' : ''} ${
+                    isRead && !active ? 'drawer-chap-read' : ''
+                  }`}
+                  onClick={() => openChapterFromDrawer(ch.slug)}
+                  whileTap={reduced ? undefined : { scale: 0.98 }}
+                >
+                  <span>{ch.name}</span>
+                  <span className="drawer-chap-right">
+                    {isRead && !active && <Check size={13} className="drawer-chap-check" />}
+                    {offline && <WifiOff size={12} />}
+                    {ch.updatedAt}
+                  </span>
+                </motion.button>
+              );
+            })
+          )}
+        </div>
+      </SheetMotion>
     </div>
   );
 }

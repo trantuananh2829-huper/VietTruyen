@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Item, Pressable, Stagger, fadeUp, spring } from '../lib/anim';
 import { Bookmark, Clock, Download, Play, Trash2, WifiOff } from './icons';
 import type { FavoriteEntry, HistoryEntry, OfflineChapterMeta } from '../types';
 import { proxyImageUrl } from '../lib/api';
@@ -81,10 +83,10 @@ export function LibraryView({
       <header className="top-bar">
         <h1 className="screen-title">Tủ truyện</h1>
         {subTab === 'history' && history.length > 0 && (
-          <button type="button" className="text-btn danger-text" onClick={onClearHistory}>
+          <Pressable className="text-btn danger-text" onClick={onClearHistory}>
             <Trash2 size={15} />
             Xóa tất cả
-          </button>
+          </Pressable>
         )}
         {subTab === 'offline' && offlineChapters.length > 0 && (
           <span className="muted-sm">{formatBytes(totalOfflineBytes)}</span>
@@ -92,48 +94,53 @@ export function LibraryView({
       </header>
 
       <div className="segmented-tabs" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'favorites'}
-          className={`seg-btn ${subTab === 'favorites' ? 'seg-btn-active' : ''}`}
-          onClick={() => setSubTab('favorites')}
-        >
-          <Bookmark size={15} />
-          Theo dõi ({favorites.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'history'}
-          className={`seg-btn ${subTab === 'history' ? 'seg-btn-active' : ''}`}
-          onClick={() => setSubTab('history')}
-        >
-          <Clock size={15} />
-          Lịch sử ({history.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'offline'}
-          className={`seg-btn ${subTab === 'offline' ? 'seg-btn-active' : ''}`}
-          onClick={() => setSubTab('offline')}
-        >
-          <Download size={15} />
-          Đã tải ({offlineChapters.length})
-        </button>
+        {(
+          [
+            { id: 'favorites', label: `Theo dõi (${favorites.length})`, icon: <Bookmark size={15} /> },
+            { id: 'history', label: `Lịch sử (${history.length})`, icon: <Clock size={15} /> },
+            { id: 'offline', label: `Đã tải (${offlineChapters.length})`, icon: <Download size={15} /> },
+          ] as const
+        ).map((t) => (
+          <motion.button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={subTab === t.id}
+            className={`seg-btn ${subTab === t.id ? 'seg-btn-active' : ''}`}
+            onClick={() => setSubTab(t.id)}
+            whileTap={{ scale: 0.97 }}
+            transition={spring}
+          >
+            {subTab === t.id && (
+              <motion.span
+                layoutId="lib-seg-pill"
+                className="anim-pill anim-pill-solid"
+                transition={spring}
+              />
+            )}
+            <span className="anim-pill-content-row">
+              {t.icon}
+              {t.label}
+            </span>
+          </motion.button>
+        ))}
       </div>
 
       <div className="screen-content">
         {subTab === 'favorites' &&
           (favorites.length === 0 ? (
-            <div className="empty-box">
+            <motion.div
+              className="empty-box"
+              variants={fadeUp}
+              initial="hidden"
+              animate="show"
+            >
               <Bookmark size={34} className="empty-icon" />
               <p>Chưa có truyện nào được theo dõi.</p>
               <p className="muted-sm">Mở một bộ truyện và bấm Theo dõi để lưu vào đây.</p>
-            </div>
+            </motion.div>
           ) : (
-            <div className="comic-grid">
+            <Stagger className="comic-grid" stagger={0.04}>
               {favorites.map((fav) => {
                 const hist = history.find((h) => h.slug === fav.slug);
                 return (
@@ -151,31 +158,37 @@ export function LibraryView({
                   />
                 );
               })}
-            </div>
+            </Stagger>
           ))}
 
         {subTab === 'history' &&
           (history.length === 0 ? (
-            <div className="empty-box">
+            <motion.div
+              className="empty-box"
+              variants={fadeUp}
+              initial="hidden"
+              animate="show"
+            >
               <Clock size={34} className="empty-icon" />
               <p>Lịch sử đọc đang trống.</p>
               <p className="muted-sm">Các chương bạn đã mở sẽ tự động lưu tiến độ tại đây.</p>
-            </div>
+            </motion.div>
           ) : (
-            <div className="list-stack">
+            <Stagger className="list-stack" stagger={0.04}>
               {history.map((item) => (
-                <div key={item.slug} className="history-row">
-                  <button
-                    type="button"
+                <Item key={item.slug} className="history-row">
+                  <Pressable
                     className="history-thumb-btn"
                     onClick={() => onOpenComic(item.slug)}
+                    hoverScale={1}
+                    tapScale={0.96}
                   >
                     <img
                       src={proxyImageUrl(item.cover)}
                       alt={item.title}
                       className="history-thumb"
                     />
-                  </button>
+                  </Pressable>
                   <div className="history-body" onClick={() => onOpenComic(item.slug)}>
                     <strong className="history-title">{item.title}</strong>
                     <span className="history-chap">{item.chapterName}</span>
@@ -190,50 +203,54 @@ export function LibraryView({
                     </span>
                   </div>
                   <div className="history-actions">
-                    <button
-                      type="button"
+                    <Pressable
                       className="icon-btn-accent"
                       onClick={() => onOpenChapter(item.chapterSlug)}
                       title="Đọc tiếp"
                     >
                       <Play size={16} fill="currentColor" />
-                    </button>
-                    <button
-                      type="button"
+                    </Pressable>
+                    <Pressable
                       className="icon-btn-ghost"
                       onClick={() => onRemoveHistory(item.slug)}
                       title="Xóa khỏi lịch sử"
                     >
                       <Trash2 size={16} />
-                    </button>
+                    </Pressable>
                   </div>
-                </div>
+                </Item>
               ))}
-            </div>
+            </Stagger>
           ))}
 
         {subTab === 'offline' &&
           (offlineGroups.length === 0 ? (
-            <div className="empty-box">
+            <motion.div
+              className="empty-box"
+              variants={fadeUp}
+              initial="hidden"
+              animate="show"
+            >
               <WifiOff size={34} className="empty-icon" />
               <p>Chưa có chương nào được tải offline.</p>
               <p className="muted-sm">
                 Mở chi tiết truyện và nhấn biểu tượng tải xuống cạnh chương để đọc khi không có mạng.
               </p>
-            </div>
+            </motion.div>
           ) : (
-            <div className="list-stack">
+            <Stagger className="list-stack" stagger={0.04}>
               {offlineGroups.map((group) => {
                 const isOpen = expandedOffline === group.comicSlug;
                 return (
-                  <div key={group.comicSlug} className="offline-card">
+                  <Item key={group.comicSlug} className="offline-card">
                     <div className="offline-card-head">
-                      <button
-                        type="button"
+                      <Pressable
                         className="offline-card-main"
                         onClick={() =>
                           setExpandedOffline(isOpen ? null : group.comicSlug)
                         }
+                        hoverScale={1}
+                        tapScale={0.98}
                       >
                         <img
                           src={proxyImageUrl(group.comicCoverUrl)}
@@ -249,47 +266,55 @@ export function LibraryView({
                             <WifiOff size={11} /> Sẵn sàng đọc offline
                           </span>
                         </div>
-                      </button>
-                      <button
-                        type="button"
+                      </Pressable>
+                      <Pressable
                         className="icon-btn-ghost danger-text"
                         onClick={() => onDeleteOfflineComic(group.comicSlug)}
                         title="Xóa toàn bộ truyện đã tải"
                       >
                         <Trash2 size={17} />
-                      </button>
+                      </Pressable>
                     </div>
 
-                    {isOpen && (
-                      <div className="offline-chap-list">
-                        {group.chapters.map((ch) => (
-                          <div key={ch.chapterSlug} className="offline-chap-row">
-                            <button
-                              type="button"
-                              className="offline-chap-btn"
-                              onClick={() => onOpenChapter(ch.chapterSlug)}
-                            >
-                              <span>{ch.chapterTitle}</span>
-                              <span className="muted-sm">
-                                {ch.pageCount} trang • {formatBytes(ch.totalBytes)}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              className="icon-btn-ghost"
-                              onClick={() => onDeleteOfflineChapter(ch.chapterSlug)}
-                              title="Xóa chương này"
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                    <AnimatePresence initial={false}>
+                      {isOpen && (
+                        <motion.div
+                          className="offline-chap-list"
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.25, ease: 'easeOut' }}
+                          style={{ overflow: 'hidden' }}
+                        >
+                          {group.chapters.map((ch) => (
+                            <div key={ch.chapterSlug} className="offline-chap-row">
+                              <Pressable
+                                className="offline-chap-btn"
+                                onClick={() => onOpenChapter(ch.chapterSlug)}
+                                hoverScale={1}
+                                tapScale={0.98}
+                              >
+                                <span>{ch.chapterTitle}</span>
+                                <span className="muted-sm">
+                                  {ch.pageCount} trang • {formatBytes(ch.totalBytes)}
+                                </span>
+                              </Pressable>
+                              <Pressable
+                                className="icon-btn-ghost"
+                                onClick={() => onDeleteOfflineChapter(ch.chapterSlug)}
+                                title="Xóa chương này"
+                              >
+                                <Trash2 size={15} />
+                              </Pressable>
+                            </div>
+                          ))}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </Item>
                 );
               })}
-            </div>
+            </Stagger>
           ))}
       </div>
     </div>

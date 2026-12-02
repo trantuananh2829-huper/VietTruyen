@@ -1,4 +1,6 @@
 import { ChangeEvent, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Item, Pressable, Stagger, Switch, spring } from '../lib/anim';
 import { Download, HardDrive, Moon, Smartphone, Sun, Trash2, Upload } from './icons';
 import type { AppSettings, FavoriteEntry, HistoryEntry, OfflineChapterMeta } from '../types';
 import { formatBytes } from '../lib/storage';
@@ -73,10 +75,22 @@ export function SettingsView({
         <h1 className="screen-title">Chỉnh chọt</h1>
       </header>
 
-      <div className="screen-content settings-stack">
-        {notice && <div className="toast-inline">{notice}</div>}
+      <Stagger className="screen-content settings-stack">
+        <AnimatePresence>
+          {notice && (
+            <motion.div
+              className="toast-inline"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+            >
+              {notice}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-        <section className="settings-card">
+        <Item as="section" className="settings-card">
           <div className="settings-card-title">
             <Smartphone size={17} />
             <h2>Cài ứng dụng lên Android</h2>
@@ -85,19 +99,19 @@ export function SettingsView({
             Cài ViệtTruyện ra màn hình chính để mở toàn màn hình như app gốc và đọc các chương đã tải ngay cả khi tắt mạng.
           </p>
           {canInstallPwa ? (
-            <button type="button" className="btn-primary full-width" onClick={onInstallPwa}>
+            <Pressable className="btn-primary full-width" onClick={onInstallPwa}>
               <Download size={16} />
               Cài ra màn hình chính
-            </button>
+            </Pressable>
           ) : (
             <p className="hint-box">
               Trên Chrome Android: nhấn menu <strong>⋮</strong> góc trên phải → chọn{' '}
               <strong>Thêm vào màn hình chính / Cài đặt ứng dụng</strong>.
             </p>
           )}
-        </section>
+        </Item>
 
-        <section className="settings-card">
+        <Item as="section" className="settings-card">
           <h2>Giao diện</h2>
           <div className="setting-row">
             <div>
@@ -105,27 +119,38 @@ export function SettingsView({
               <p className="muted-sm">Giao diện tối giúp dịu mắt khi đọc ban đêm</p>
             </div>
             <div className="theme-switch">
-              <button
-                type="button"
-                className={`theme-opt ${settings.theme === 'dark' ? 'theme-opt-active' : ''}`}
-                onClick={() => onUpdateSettings({ ...settings, theme: 'dark' })}
-              >
-                <Moon size={15} />
-                Tối
-              </button>
-              <button
-                type="button"
-                className={`theme-opt ${settings.theme === 'light' ? 'theme-opt-active' : ''}`}
-                onClick={() => onUpdateSettings({ ...settings, theme: 'light' })}
-              >
-                <Sun size={15} />
-                Sáng
-              </button>
+              {(
+                [
+                  { id: 'dark', label: 'Tối', icon: <Moon size={15} /> },
+                  { id: 'light', label: 'Sáng', icon: <Sun size={15} /> },
+                ] as const
+              ).map((opt) => (
+                <motion.button
+                  key={opt.id}
+                  type="button"
+                  className={`theme-opt ${settings.theme === opt.id ? 'theme-opt-active' : ''}`}
+                  onClick={() => onUpdateSettings({ ...settings, theme: opt.id })}
+                  whileTap={{ scale: 0.96 }}
+                  transition={spring}
+                >
+                  {settings.theme === opt.id && (
+                    <motion.span
+                      layoutId="theme-pill"
+                      className="anim-pill anim-pill-solid"
+                      transition={spring}
+                    />
+                  )}
+                  <span className="anim-pill-content-row">
+                    {opt.icon}
+                    {opt.label}
+                  </span>
+                </motion.button>
+              ))}
             </div>
           </div>
-        </section>
+        </Item>
 
-        <section className="settings-card">
+        <Item as="section" className="settings-card">
           <h2>Trình đọc cuộn dọc</h2>
 
           <label className="setting-row toggle-row">
@@ -133,15 +158,12 @@ export function SettingsView({
               <strong>Tràn viền màn hình</strong>
               <p className="muted-sm">Hiển thị ảnh truyện rộng tối đa theo màn hình điện thoại</p>
             </div>
-            <input
-              type="checkbox"
+            <Switch
               checked={settings.readerWidth === 'full'}
-              onChange={(e) =>
-                onUpdateSettings({
-                  ...settings,
-                  readerWidth: e.target.checked ? 'full' : 'compact',
-                })
+              onChange={(on) =>
+                onUpdateSettings({ ...settings, readerWidth: on ? 'full' : 'compact' })
               }
+              label="Tràn viền màn hình"
             />
           </label>
 
@@ -150,12 +172,10 @@ export function SettingsView({
               <strong>Hiện chỉ báo số trang</strong>
               <p className="muted-sm">Hiển thị góc nhỏ số trang hiện tại khi cuộn</p>
             </div>
-            <input
-              type="checkbox"
+            <Switch
               checked={settings.showPageBadge}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, showPageBadge: e.target.checked })
-              }
+              onChange={(on) => onUpdateSettings({ ...settings, showPageBadge: on })}
+              label="Hiện chỉ báo số trang"
             />
           </label>
 
@@ -164,54 +184,51 @@ export function SettingsView({
               <strong>Đọc liền mạch</strong>
               <p className="muted-sm">Hết chương này sẽ tự nối chương sau vào cùng một trang</p>
             </div>
-            <input
-              type="checkbox"
+            <Switch
               checked={settings.autoNextChapter}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, autoNextChapter: e.target.checked })
-              }
+              onChange={(on) => onUpdateSettings({ ...settings, autoNextChapter: on })}
+              label="Đọc liền mạch"
             />
           </label>
-        </section>
+        </Item>
 
-        <section className="settings-card">
+        <Item as="section" className="settings-card">
           <div className="settings-card-title">
             <HardDrive size={17} />
             <h2>Dữ liệu lưu trên thiết bị</h2>
           </div>
 
-          <div className="stats-grid">
-            <div className="stat-box">
+          <Stagger className="stats-grid" stagger={0.05}>
+            <Item className="stat-box">
               <strong>{favorites.length}</strong>
               <span>Theo dõi</span>
-            </div>
-            <div className="stat-box">
+            </Item>
+            <Item className="stat-box">
               <strong>{history.length}</strong>
               <span>Lịch sử</span>
-            </div>
-            <div className="stat-box">
+            </Item>
+            <Item className="stat-box">
               <strong>{offlineChapters.length}</strong>
               <span>Chương offline</span>
-            </div>
-            <div className="stat-box">
+            </Item>
+            <Item className="stat-box">
               <strong>{formatBytes(totalBytes)}</strong>
               <span>Dung lượng tải</span>
-            </div>
-          </div>
+            </Item>
+          </Stagger>
 
           <div className="settings-btn-row">
-            <button type="button" className="btn-secondary" onClick={exportBackup}>
+            <Pressable className="btn-secondary" onClick={exportBackup}>
               <Download size={15} />
               Sao lưu JSON
-            </button>
-            <button
-              type="button"
+            </Pressable>
+            <Pressable
               className="btn-secondary"
               onClick={() => fileRef.current?.click()}
             >
               <Upload size={15} />
               Khôi phục
-            </button>
+            </Pressable>
             <input
               ref={fileRef}
               type="file"
@@ -222,8 +239,7 @@ export function SettingsView({
           </div>
 
           <div className="settings-btn-row">
-            <button
-              type="button"
+            <Pressable
               className="btn-danger-outline"
               disabled={history.length === 0}
               onClick={() => {
@@ -233,9 +249,8 @@ export function SettingsView({
             >
               <Trash2 size={15} />
               Xóa lịch sử
-            </button>
-            <button
-              type="button"
+            </Pressable>
+            <Pressable
               className="btn-danger-outline"
               disabled={offlineChapters.length === 0}
               onClick={() => {
@@ -245,10 +260,10 @@ export function SettingsView({
             >
               <Trash2 size={15} />
               Xóa chương offline
-            </button>
+            </Pressable>
           </div>
-        </section>
-      </div>
+        </Item>
+      </Stagger>
     </div>
   );
 }

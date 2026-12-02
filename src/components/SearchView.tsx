@@ -1,4 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
+import { Item, Pressable, Stagger, fadeUp, spring } from '../lib/anim';
 import { Clock, Search, Trash2, X } from './icons';
 import type { ComicSummary, Genre, SuggestItem } from '../types';
 import { fetchSearchComics, fetchSuggestions, proxyImageUrl } from '../lib/api';
@@ -102,18 +104,27 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
             autoComplete="off"
           />
           {input && (
-            <button type="button" className="search-clear" onClick={clearInput} aria-label="Xóa">
+            <motion.button
+              type="button"
+              className="search-clear"
+              onClick={clearInput}
+              aria-label="Xóa"
+              initial={{ scale: 0.4, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={spring}
+            >
               <X size={16} />
-            </button>
+            </motion.button>
           )}
         </form>
       </header>
 
       <div className="screen-content">
         {suggestions.length > 0 && (
-          <div className="suggest-list">
+          <Stagger className="suggest-list" stagger={0.03}>
             {suggestions.map((item) => (
-              <button
+              <Item
+                as="button"
                 key={item.slug}
                 type="button"
                 className="suggest-row"
@@ -125,17 +136,22 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
                   {item.altTitle && <span className="suggest-alt">{item.altTitle}</span>}
                   {item.latestChapter && <span className="suggest-chap">{item.latestChapter}</span>}
                 </div>
-              </button>
+              </Item>
             ))}
-          </div>
+          </Stagger>
         )}
 
         {submittedQuery ? (
           <>
-            <div className="section-head">
+            <motion.div
+              className="section-head"
+              variants={fadeUp}
+              initial="hidden"
+              animate="show"
+            >
               <h2>Kết quả cho “{submittedQuery}”</h2>
               {!loading && <span className="muted-sm">{results.length} truyện</span>}
-            </div>
+            </motion.div>
 
             {error ? (
               <div className="empty-box">
@@ -155,7 +171,7 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
                 <p>Không tìm thấy truyện nào khớp từ khóa.</p>
               </div>
             ) : (
-              <div className="comic-grid">
+              <Stagger className="comic-grid" stagger={0.04}>
                 {results.map((comic) => (
                   <ComicCard
                     key={comic.slug}
@@ -164,17 +180,21 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
                     onSelect={onOpenComic}
                   />
                 ))}
-              </div>
+              </Stagger>
             )}
           </>
         ) : (
           <>
             {recent.length > 0 && (
-              <section className="block-section">
+              <motion.section
+                className="block-section"
+                variants={fadeUp}
+                initial="hidden"
+                animate="show"
+              >
                 <div className="section-head">
                   <h2>Mới tìm gần đây</h2>
-                  <button
-                    type="button"
+                  <Pressable
                     className="text-btn"
                     onClick={() => {
                       clearRecentSearches();
@@ -183,11 +203,12 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
                   >
                     <Trash2 size={14} />
                     Xóa
-                  </button>
+                  </Pressable>
                 </div>
-                <div className="chip-wrap">
+                <Stagger className="chip-wrap" stagger={0.03}>
                   {recent.map((term) => (
-                    <button
+                    <Item
+                      as="button"
                       key={term}
                       type="button"
                       className="chip"
@@ -195,30 +216,36 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
                     >
                       <Clock size={13} />
                       {term}
-                    </button>
+                    </Item>
                   ))}
-                </div>
-              </section>
+                </Stagger>
+              </motion.section>
             )}
 
-            <section className="block-section">
+            <motion.section
+              className="block-section"
+              variants={fadeUp}
+              initial="hidden"
+              animate="show"
+            >
               <div className="section-head">
                 <h2>Duyệt theo thể loại</h2>
                 <span className="muted-sm">{genres.length} thể loại</span>
               </div>
-              <div className="genre-grid">
+              <Stagger className="genre-grid" stagger={0.02}>
                 {genres.map((g) => (
-                  <button
+                  <Item
+                    as="button"
                     key={g.slug}
                     type="button"
                     className="genre-tile"
                     onClick={() => onPickGenre(g)}
                   >
                     {g.name}
-                  </button>
+                  </Item>
                 ))}
-              </div>
-            </section>
+              </Stagger>
+            </motion.section>
           </>
         )}
       </div>

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { Item, Pressable, Stagger, fadeUp, scaleIn } from '../lib/anim';
 import { ArrowDownUp, ArrowLeft, Bookmark, BookmarkCheck, Check, CheckCircle2, Download, Eye, Heart, Loader2, Play, RefreshCw, Search, Trash2, WifiOff } from './icons';
 import type {
   ComicDetail,
@@ -47,6 +49,7 @@ export function ComicDetailView({
   const [selectMode, setSelectMode] = useState(false);
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
+  const reduced = useReducedMotion();
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -144,19 +147,18 @@ export function ComicDetailView({
   return (
     <div className="screen detail-screen">
       <header className="top-bar detail-top-bar">
-        <button type="button" className="icon-btn" onClick={onBack} aria-label="Quay lại">
+        <Pressable className="icon-btn" onClick={onBack} aria-label="Quay lại">
           <ArrowLeft size={21} />
-        </button>
+        </Pressable>
         <h1 className="detail-top-title">{comic?.title || 'Chi tiết truyện'}</h1>
         {comic && (
-          <button
-            type="button"
+          <Pressable
             className={`icon-btn ${isFavorite ? 'accent-text' : ''}`}
             onClick={() => onToggleFavorite(comic)}
             aria-label={isFavorite ? 'Bỏ theo dõi' : 'Theo dõi'}
           >
             {isFavorite ? <BookmarkCheck size={21} /> : <Bookmark size={21} />}
-          </button>
+          </Pressable>
         )}
       </header>
 
@@ -169,40 +171,52 @@ export function ComicDetailView({
         ) : error || !comic ? (
           <div className="empty-box">
             <p>{error || 'Không tìm thấy truyện'}</p>
-            <button
-              type="button"
+            <Pressable
               className="btn-primary"
               onClick={() => setReloadKey((k) => k + 1)}
             >
               <RefreshCw size={15} />
               Thử lại
-            </button>
+            </Pressable>
           </div>
         ) : (
           <>
             {offlineMode && (
-              <div className="offline-banner-inline">
+              <motion.div
+                className="offline-banner-inline"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+              >
                 <WifiOff size={15} />
                 Đang xem dữ liệu đã lưu trên máy. Chỉ mở được các chương đã tải.
-              </div>
+              </motion.div>
             )}
 
-            <div className="detail-hero">
+            <motion.div
+              className="detail-hero"
+              variants={fadeUp}
+              initial="hidden"
+              animate="show"
+            >
               <div
                 className="detail-backdrop"
                 style={{ backgroundImage: `url("${proxyImageUrl(comic.cover)}")` }}
               />
               <div className="detail-hero-inner">
-                <img
+                <motion.img
                   src={proxyImageUrl(comic.cover)}
                   alt={comic.title}
                   className="detail-poster"
+                  variants={scaleIn}
                 />
                 <div className="detail-meta">
                   <h2>{comic.title}</h2>
                   {comic.altNames && <p className="detail-alt">{comic.altNames}</p>}
                   <div className="detail-tags-inline">
-                    <span className="status-pill">{comic.status}</span>
+                    <motion.span className="status-pill" variants={scaleIn}>
+                      {comic.status}
+                    </motion.span>
                     <span className="muted-sm">{comic.author}</span>
                   </div>
                   {(comic.views || comic.follows) && (
@@ -221,26 +235,24 @@ export function ComicDetailView({
                   )}
                 </div>
               </div>
-            </div>
+            </motion.div>
 
             <div className="detail-cta-row">
-              <button
-                type="button"
+              <Pressable
                 className="btn-primary flex-1"
                 disabled={!primaryChapterSlug}
                 onClick={() => primaryChapterSlug && onOpenChapter(primaryChapterSlug, comic)}
               >
                 <Play size={17} fill="currentColor" />
                 {primaryLabel}
-              </button>
-              <button
-                type="button"
+              </Pressable>
+              <Pressable
                 className={`btn-secondary ${isFavorite ? 'btn-fav-active' : ''}`}
                 onClick={() => onToggleFavorite(comic)}
               >
                 {isFavorite ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}
                 {isFavorite ? 'Đã theo dõi' : 'Theo dõi'}
-              </button>
+              </Pressable>
             </div>
 
             {comic.genres.length > 0 && (
@@ -248,36 +260,39 @@ export function ComicDetailView({
                 {comic.genres.map((g) => {
                   const idMatch = g.slug.match(/-(\d+)$/);
                   return (
-                    <button
+                    <Pressable
                       key={g.slug}
-                      type="button"
                       className="chip"
                       onClick={() =>
                         onSelectGenre({ id: idMatch ? idMatch[1] : '', slug: g.slug, name: g.name })
                       }
                     >
                       {g.name}
-                    </button>
+                    </Pressable>
                   );
                 })}
               </div>
             )}
 
             {comic.description && (
-              <div className="detail-desc-card">
+              <motion.div
+                className="detail-desc-card"
+                variants={fadeUp}
+                initial="hidden"
+                animate="show"
+              >
                 <p className={descExpanded ? 'detail-desc' : 'detail-desc detail-desc-clamped'}>
                   {comic.description}
                 </p>
                 {comic.description.length > 180 && (
-                  <button
-                    type="button"
+                  <Pressable
                     className="text-btn"
                     onClick={() => setDescExpanded((v) => !v)}
                   >
                     {descExpanded ? 'Thu gọn' : 'Xem thêm'}
-                  </button>
+                  </Pressable>
                 )}
-              </div>
+              </motion.div>
             )}
 
             <section className="chapter-section">
@@ -290,8 +305,7 @@ export function ComicDetailView({
                 </h3>
                 <div className="chapter-toolbar-actions">
                   {!offlineMode && (
-                    <button
-                      type="button"
+                    <Pressable
                       className={`mini-pill ${selectMode ? 'mini-pill-active' : ''}`}
                       onClick={() => {
                         setSelectMode((v) => !v);
@@ -300,48 +314,54 @@ export function ComicDetailView({
                     >
                       <Download size={14} />
                       {selectMode ? 'Hủy chọn' : 'Tải nhiều'}
-                    </button>
+                    </Pressable>
                   )}
-                  <button
-                    type="button"
+                  <Pressable
                     className="mini-pill"
                     onClick={() => setSortAsc((v) => !v)}
                   >
                     <ArrowDownUp size={14} />
                     {sortAsc ? 'Cũ → Mới' : 'Mới → Cũ'}
-                  </button>
+                  </Pressable>
                 </div>
               </div>
 
-              {selectMode && (
-                <div className="batch-bar">
-                  <span>Đã chọn {selectedSlugs.length} chương</span>
-                  <div className="batch-bar-actions">
-                    <button
-                      type="button"
-                      className="text-btn"
-                      onClick={() =>
-                        setSelectedSlugs(
-                          filteredChapters
-                            .filter((c) => !offlineSet.has(c.slug))
-                            .slice(0, 10)
-                            .map((c) => c.slug)
-                        )
-                      }
-                    >
-                      Chọn 10 chương
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-primary btn-sm"
-                      disabled={selectedSlugs.length === 0}
-                      onClick={downloadSelected}
-                    >
-                      Tải về ({selectedSlugs.length})
-                    </button>
-                  </div>
-                </div>
-              )}
+              <AnimatePresence>
+                {selectMode && (
+                  <motion.div
+                    className="batch-bar"
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.2, ease: 'easeOut' }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <span>Đã chọn {selectedSlugs.length} chương</span>
+                    <div className="batch-bar-actions">
+                      <Pressable
+                        className="text-btn"
+                        onClick={() =>
+                          setSelectedSlugs(
+                            filteredChapters
+                              .filter((c) => !offlineSet.has(c.slug))
+                              .slice(0, 10)
+                              .map((c) => c.slug)
+                          )
+                        }
+                      >
+                        Chọn 10 chương
+                      </Pressable>
+                      <Pressable
+                        className="btn-primary btn-sm"
+                        disabled={selectedSlugs.length === 0}
+                        onClick={downloadSelected}
+                      >
+                        Tải về ({selectedSlugs.length})
+                      </Pressable>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {comic.chapters.length > 12 && (
                 <div className="chap-search-wrap">
@@ -356,7 +376,7 @@ export function ComicDetailView({
                 </div>
               )}
 
-              <div className="chapter-list">
+              <Stagger className="chapter-list" stagger={0.02}>
                 {filteredChapters.map((ch) => {
                   const isRead = readSet.has(ch.slug);
                   const isCurrent = historyEntry?.chapterSlug === ch.slug;
@@ -365,24 +385,25 @@ export function ComicDetailView({
                   const isChecked = selectedSlugs.includes(ch.slug);
 
                   return (
-                    <div
+                    <Item
                       key={ch.slug}
                       className={`chapter-row ${isRead ? 'chapter-row-read' : ''} ${
                         isCurrent ? 'chapter-row-current' : ''
                       }`}
                     >
                       {selectMode && (
-                        <button
+                        <motion.button
                           type="button"
                           className={`check-box ${isChecked ? 'check-box-on' : ''}`}
                           onClick={() => toggleSelectChapter(ch.slug)}
                           aria-label={`Chọn ${ch.name}`}
+                          whileTap={reduced ? undefined : { scale: 0.85 }}
                         >
                           {isChecked && <Check size={14} />}
-                        </button>
+                        </motion.button>
                       )}
 
-                      <button
+                      <motion.button
                         type="button"
                         className="chapter-row-main"
                         disabled={offlineMode && !isOffline}
@@ -391,6 +412,7 @@ export function ComicDetailView({
                             ? toggleSelectChapter(ch.slug)
                             : onOpenChapter(ch.slug, comic)
                         }
+                        whileTap={reduced ? undefined : { scale: 0.98 }}
                       >
                         <div className="chapter-name-line">
                           <span className="chapter-name">{ch.name}</span>
@@ -407,7 +429,7 @@ export function ComicDetailView({
                           )}
                         </div>
                         {ch.updatedAt && <span className="chapter-date">{ch.updatedAt}</span>}
-                      </button>
+                      </motion.button>
 
                       {!selectMode && (
                         <div className="chapter-row-action">
@@ -417,31 +439,33 @@ export function ComicDetailView({
                               {dl.total > 0 ? `${dl.done}/${dl.total}` : '...'}
                             </span>
                           ) : isOffline ? (
-                            <button
+                            <motion.button
                               type="button"
                               className="icon-btn-ghost offline-done-btn"
                               onClick={() => onDeleteOfflineChapter(ch.slug)}
                               title="Đã tải offline — nhấn để xóa"
+                              whileTap={reduced ? undefined : { scale: 0.88 }}
                             >
                               <CheckCircle2 size={17} className="success-icon" />
                               <Trash2 size={14} className="hover-trash" />
-                            </button>
+                            </motion.button>
                           ) : !offlineMode ? (
-                            <button
+                            <motion.button
                               type="button"
                               className="icon-btn-ghost"
                               onClick={() => onDownloadChapter(ch.slug, comic)}
                               title="Tải chương để đọc offline"
+                              whileTap={reduced ? undefined : { scale: 0.88 }}
                             >
                               <Download size={17} />
-                            </button>
+                            </motion.button>
                           ) : null}
                         </div>
                       )}
-                    </div>
+                    </Item>
                   );
                 })}
-              </div>
+              </Stagger>
             </section>
           </>
         )}

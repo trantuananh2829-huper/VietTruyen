@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { screenVariants, spring } from './lib/anim';
 import { BookMarked, Compass, Search, Settings, WifiOff } from './components/icons';
 import type {
   AppSettings,
@@ -333,16 +336,46 @@ export default function App() {
   }, []);
 
   const activeTab: MainTab = route.kind === 'tab' ? route.tab : 'explore';
+  const reduced = useReducedMotion();
+  const routeKey =
+    route.kind === 'tab'
+      ? `tab-${route.tab}`
+      : route.kind === 'comic'
+        ? `comic-${route.slug}`
+        : `read-${route.chapterSlug}`;
+
+  const navItems: { id: MainTab; label: string; icon: ReactNode; hash: string }[] = [
+    { id: 'explore', label: 'Lượn lờ', icon: <Compass size={21} />, hash: 'explore' },
+    { id: 'search', label: 'Tìm truyện', icon: <Search size={21} />, hash: 'search' },
+    { id: 'library', label: 'Tủ truyện', icon: <BookMarked size={21} />, hash: 'library' },
+    { id: 'settings', label: 'Chỉnh chọt', icon: <Settings size={21} />, hash: 'settings' },
+  ];
 
   return (
     <div className="app-shell">
-      {!isOnline && (
-        <div className="global-offline-bar">
-          <WifiOff size={14} />
-          Đang ngoại tuyến — bạn vẫn đọc được các chương trong Tủ truyện → Đã tải
-        </div>
-      )}
+      <AnimatePresence>
+        {!isOnline && (
+          <motion.div
+            className="global-offline-bar"
+            initial={reduced ? false : { y: '-100%', opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={reduced ? undefined : { y: '-100%', opacity: 0 }}
+            transition={{ duration: 0.25, ease: 'easeOut' }}
+          >
+            <WifiOff size={14} />
+            Đang ngoại tuyến — bạn vẫn đọc được các chương trong Tủ truyện → Đã tải
+          </motion.div>
+        )}
+      </AnimatePresence>
 
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={routeKey}
+          variants={screenVariants}
+          initial={reduced ? false : 'hidden'}
+          animate={reduced ? undefined : 'show'}
+          exit={reduced ? undefined : 'exit'}
+        >
       {route.kind === 'tab' && route.tab === 'explore' && (
         <ExploreView
           genres={genres}
@@ -447,49 +480,50 @@ export default function App() {
           onDownloadChapter={handleDownloadChapter}
         />
       )}
+        </motion.div>
+      </AnimatePresence>
 
       {route.kind === 'tab' && (
         <nav className="bottom-nav" aria-label="Điều hướng chính">
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'explore' ? 'nav-item-active' : ''}`}
-            onClick={() => navigateTo('explore')}
-          >
-            <Compass size={21} />
-            <span>Lượn lờ</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'search' ? 'nav-item-active' : ''}`}
-            onClick={() => navigateTo('search')}
-          >
-            <Search size={21} />
-            <span>Tìm truyện</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'library' ? 'nav-item-active' : ''}`}
-            onClick={() => navigateTo('library')}
-          >
-            <BookMarked size={21} />
-            <span>Tủ truyện</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'settings' ? 'nav-item-active' : ''}`}
-            onClick={() => navigateTo('settings')}
-          >
-            <Settings size={21} />
-            <span>Chỉnh chọt</span>
-          </button>
+          {navItems.map((item) => (
+            <motion.button
+              key={item.id}
+              type="button"
+              className={`nav-item ${activeTab === item.id ? 'nav-item-active' : ''}`}
+              onClick={() => navigateTo(item.hash)}
+              whileTap={reduced ? undefined : { scale: 0.94 }}
+              transition={spring}
+            >
+              {activeTab === item.id && (
+                <motion.span
+                  layoutId="nav-pill"
+                  className="anim-pill anim-pill-nav"
+                  transition={spring}
+                />
+              )}
+              <span className="anim-pill-content-col">
+                {item.icon}
+                <span>{item.label}</span>
+              </span>
+            </motion.button>
+          ))}
         </nav>
       )}
 
-      {toast && (
-        <div className="floating-toast" role="status">
-          {toast}
-        </div>
-      )}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            className="floating-toast"
+            role="status"
+            initial={reduced ? false : { opacity: 0, y: 16, x: '-50%' }}
+            animate={{ opacity: 1, y: 0, x: '-50%' }}
+            exit={reduced ? undefined : { opacity: 0, y: 8, x: '-50%' }}
+            transition={{ duration: 0.25, ease: 'easeOut' }}
+          >
+            {toast}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
