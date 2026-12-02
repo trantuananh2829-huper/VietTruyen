@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RotateCcw, X } from 'lucide-react';
+import { RotateCcw, X } from './icons';
 import type { FilterState, Genre } from '../types';
 
 interface FilterSheetProps {
@@ -70,7 +70,7 @@ export function FilterSheet({ open, genres, value, onApply, onClose }: FilterShe
       <div className="sheet-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <div className="sheet-handle" />
         <div className="sheet-header">
-          <h2>Bộ lọc truyện</h2>
+          <h2>Lọc nè</h2>
           <div className="sheet-header-actions">
             <button type="button" className="icon-btn-ghost" onClick={reset} title="Đặt lại">
               <RotateCcw size={18} />

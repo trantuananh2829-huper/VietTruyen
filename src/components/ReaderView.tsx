@@ -1,21 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ArrowLeft,
-  Check,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  List,
-  Loader2,
-  Megaphone,
-  Moon,
-  RefreshCw,
-  Settings2,
-  Sun,
-  WifiOff,
-  X,
-} from 'lucide-react';
+import { ArrowLeft, Check, CheckCircle2, ChevronLeft, ChevronRight, Download, List, Loader2, Megaphone, Moon, RefreshCw, Settings2, Sun, WifiOff, X } from './icons';
 import type {
   AppSettings,
   ChapterItem,

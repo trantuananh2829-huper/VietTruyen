@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { BookOpen, Clock, Search, Trash2, X } from 'lucide-react';
+import { Clock, Search, Trash2, X } from './icons';
 import type { ComicSummary, Genre, SuggestItem } from '../types';
 import { fetchSearchComics, fetchSuggestions, proxyImageUrl } from '../lib/api';
 import { addRecentSearch, clearRecentSearches, loadRecentSearches } from '../lib/storage';
@@ -88,13 +88,7 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
     <div className="screen">
       <header className="top-bar search-top-bar">
         <div className="brand">
-          <div className="brand-mark">
-            <BookOpen size={17} />
-          </div>
-          <div>
-            <h1>ViệtTruyện</h1>
-            <span className="brand-sub">Tìm truyện</span>
-          </div>
+          <h1 className="brand-title">ViệtTruyện</h1>
         </div>
         <form className="search-form" onSubmit={handleSubmit}>
           <Search size={18} className="search-icon" />
@@ -178,7 +172,7 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
             {recent.length > 0 && (
               <section className="block-section">
                 <div className="section-head">
-                  <h2>Tìm kiếm gần đây</h2>
+                  <h2>Mới tìm gần đây</h2>
                   <button
                     type="button"
                     className="text-btn"

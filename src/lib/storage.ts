@@ -17,7 +17,7 @@ const KEYS = {
 };
 
 const DEFAULT_SETTINGS: AppSettings = {
-  theme: 'dark',
+  theme: 'light',
   readerWidth: 'full',
   showPageBadge: true,
   autoNextChapter: true,

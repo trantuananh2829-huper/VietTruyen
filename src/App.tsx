@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookMarked, Compass, Search, Settings, WifiOff } from 'lucide-react';
+import { BookMarked, Compass, Search, Settings, WifiOff } from './components/icons';
 import type {
   AppSettings,
   ComicDetail,
@@ -94,7 +94,7 @@ export default function App() {
     document.documentElement.dataset.theme = settings.theme;
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute('content', settings.theme === 'dark' ? '#0c0d11' : '#f7f6f2');
+      meta.setAttribute('content', settings.theme === 'dark' ? '#171310' : '#f6efdc');
     }
     saveSettings(settings);
   }, [settings]);
@@ -339,7 +339,7 @@ export default function App() {
       {!isOnline && (
         <div className="global-offline-bar">
           <WifiOff size={14} />
-          Đang ngoại tuyến — bạn vẫn có thể đọc các chương trong Thư viện → Đã tải
+          Đang ngoại tuyến — bạn vẫn đọc được các chương trong Tủ truyện → Đã tải
         </div>
       )}
 
@@ -456,7 +456,7 @@ export default function App() {
             onClick={() => navigateTo('explore')}
           >
             <Compass size={21} />
-            <span>Khám phá</span>
+            <span>Lượn lờ</span>
           </button>
           <button
             type="button"
@@ -464,7 +464,7 @@ export default function App() {
             onClick={() => navigateTo('search')}
           >
             <Search size={21} />
-            <span>Tìm kiếm</span>
+            <span>Tìm truyện</span>
           </button>
           <button
             type="button"
@@ -472,7 +472,7 @@ export default function App() {
             onClick={() => navigateTo('library')}
           >
             <BookMarked size={21} />
-            <span>Thư viện</span>
+            <span>Tủ truyện</span>
           </button>
           <button
             type="button"
@@ -480,7 +480,7 @@ export default function App() {
             onClick={() => navigateTo('settings')}
           >
             <Settings size={21} />
-            <span>Cài đặt</span>
+            <span>Chỉnh chọt</span>
           </button>
         </nav>
       )}

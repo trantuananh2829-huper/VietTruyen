@@ -1,13 +1,5 @@
 import { ChangeEvent, useRef, useState } from 'react';
-import {
-  Download,
-  HardDrive,
-  Moon,
-  Smartphone,
-  Sun,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+import { Download, HardDrive, Moon, Smartphone, Sun, Trash2, Upload } from './icons';
 import type { AppSettings, FavoriteEntry, HistoryEntry, OfflineChapterMeta } from '../types';
 import { formatBytes } from '../lib/storage';
 
@@ -78,7 +70,7 @@ export function SettingsView({
   return (
     <div className="screen">
       <header className="top-bar">
-        <h1 className="screen-title">Cài đặt</h1>
+        <h1 className="screen-title">Chỉnh chọt</h1>
       </header>
 
       <div className="screen-content settings-stack">

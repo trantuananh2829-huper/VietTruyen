@@ -1,21 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  ArrowDownUp,
-  ArrowLeft,
-  Bookmark,
-  BookmarkCheck,
-  Check,
-  CheckCircle2,
-  Download,
-  Eye,
-  Heart,
-  Loader2,
-  Play,
-  RefreshCw,
-  Search,
-  Trash2,
-  WifiOff,
-} from 'lucide-react';
+import { ArrowDownUp, ArrowLeft, Bookmark, BookmarkCheck, Check, CheckCircle2, Download, Eye, Heart, Loader2, Play, RefreshCw, Search, Trash2, WifiOff } from './icons';
 import type {
   ComicDetail,
   DownloadProgress,

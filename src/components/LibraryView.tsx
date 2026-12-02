@@ -1,12 +1,5 @@
 import { useMemo, useState } from 'react';
-import {
-  Bookmark,
-  Clock,
-  Download,
-  Play,
-  Trash2,
-  WifiOff,
-} from 'lucide-react';
+import { Bookmark, Clock, Download, Play, Trash2, WifiOff } from './icons';
 import type { FavoriteEntry, HistoryEntry, OfflineChapterMeta } from '../types';
 import { proxyImageUrl } from '../lib/api';
 import { formatBytes, formatRelativeTime } from '../lib/storage';
@@ -86,7 +79,7 @@ export function LibraryView({
   return (
     <div className="screen">
       <header className="top-bar">
-        <h1 className="screen-title">Thư viện</h1>
+        <h1 className="screen-title">Tủ truyện</h1>
         {subTab === 'history' && history.length > 0 && (
           <button type="button" className="text-btn danger-text" onClick={onClearHistory}>
             <Trash2 size={15} />

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Flame, WifiOff } from 'lucide-react';
+import { Flame, WifiOff } from './icons';
 import type { ComicSummary } from '../types';
 import { proxyImageUrl } from '../lib/api';
 
@@ -8,6 +8,15 @@ interface ComicCardProps {
   badgeText?: string;
   offlineCount?: number;
   onSelect: (slug: string) => void;
+}
+
+// "6 Phút Trước" -> "6 phút trước", "1 Giờ Trước" -> "1h trước"
+function teenTimeAgo(raw?: string): string {
+  if (!raw) return '';
+  const m = raw.trim().match(/^(\d+)\s*(phút|giờ|ngày|tuần|tháng|năm)/i);
+  if (!m) return raw;
+  if (m[2].toLowerCase() === 'giờ') return `${m[1]}h trước`;
+  return `${m[1]} ${m[2].toLowerCase()} trước`;
 }
 
 export function ComicCard({ comic, badgeText, offlineCount, onSelect }: ComicCardProps) {
@@ -53,11 +62,11 @@ export function ComicCard({ comic, badgeText, offlineCount, onSelect }: ComicCar
         )}
 
         <div className="comic-badges-top">
-          {comic.timeAgo && <span className="badge-pill badge-time">{comic.timeAgo}</span>}
+          {comic.timeAgo && <span className="badge-pill badge-time">{teenTimeAgo(comic.timeAgo)}</span>}
           {comic.isHot && (
             <span className="badge-pill badge-hot" title="Truyện hot">
-              <Flame size={11} />
-              Hot
+              <Flame size={12} />
+              Cháy
             </span>
           )}
           {offlineCount && offlineCount > 0 ? (
