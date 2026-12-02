@@ -297,65 +297,6 @@ async function searchViaSitemap(query) {
     });
 }
 
-// Chẩn đoán tạm thời: thử từng bước của đường tìm kiếm bằng 1 request
-// duy nhất và chỉ trả về mã trạng thái + độ dài + cờ challenge (không
-// trả nội dung, không trả cookie). Dùng để biết chính xác bước nào bị
-// Cloudflare chặn trên IP của Vercel.
-export async function probeSearchPaths(query) {
-  const q = String(query || 'one piece').trim();
-  const probe = async (label, fn) => {
-    try {
-      const r = await fn();
-      return { label, ...r };
-    } catch (err) {
-      return { label, error: String(err).slice(0, 80) };
-    }
-  };
-  const readProbe = async (res) => {
-    const text = await res.text();
-    return {
-      status: res.status,
-      bodyLength: text.length,
-      isChallenge: text.includes('challenge-error-text') || text.includes('<title>Just a moment'),
-    };
-  };
-  const cookieRes = await probe('cookieFetch /doc-truyen', async () => {
-    const res = await client.fetch(`${BASE_URL}/doc-truyen`, { headers: DEFAULT_HEADERS });
-    const out = await readProbe(res);
-    out.hasSetCookie = !!res.headers.get('set-cookie');
-    return out;
-  });
-  const noCookie = await probe('search no-cookie /tim-kiem', async () => {
-    const res = await client.fetch(`${BASE_URL}/tim-kiem?q=${encodeURIComponent(q)}`, { headers: DEFAULT_HEADERS });
-    return readProbe(res);
-  });
-  const withCookie = await probe('search with-cookie /tim-kiem', async () => {
-    const c = await ensureSessionCookie();
-    const res = await client.fetch(`${BASE_URL}/tim-kiem?q=${encodeURIComponent(q)}`, {
-      headers: { ...DEFAULT_HEADERS, ...(c ? { Cookie: c } : {}) },
-    });
-    return readProbe(res);
-  });
-  const suggest = await probe('suggest POST /frontend/search/search', async () => {
-    const body = new URLSearchParams({ search: q, type: '0' }).toString();
-    const res = await client.fetch(`${BASE_URL}/frontend/search/search`, {
-      method: 'POST',
-      headers: { ...DEFAULT_HEADERS, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
-      body,
-    });
-    return readProbe(res);
-  });
-  const sitemapIndex = await probe('sitemap direct /sitemap.xml', async () => {
-    const res = await client.fetch(`${BASE_URL}/sitemap.xml`, { headers: DEFAULT_HEADERS });
-    return readProbe(res);
-  });
-  const sitemapComic = await probe('sitemap direct /sitemap-comic-new.xml', async () => {
-    const res = await client.fetch(`${BASE_URL}/sitemap-comic-new.xml`, { headers: DEFAULT_HEADERS });
-    return readProbe(res);
-  });
-  return { query: q, probes: [cookieRes, noCookie, withCookie, suggest, sitemapIndex, sitemapComic] };
-}
-
 function normalizeHref(href) {
   if (!href) return '';
   return href.replace(/^https?:\/\/[^/]+/i, '');
