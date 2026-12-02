@@ -199,6 +199,104 @@ async function fetchSearchPageOnce(path) {
   return text;
 }
 
+// Chuẩn hoá từ khoá thành dạng slug: bỏ dấu, thường hoá, nối bằng '-'.
+function normalizeForSlug(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+// Lấy 1 file sitemap: thử trực tiếp trước, nếu bị chặn thì qua reader
+// proxy (trả markdown nhưng vẫn trích được slug bằng regex).
+async function fetchSitemapText(url) {
+  try {
+    const res = await client.fetch(url, { headers: DEFAULT_HEADERS });
+    if (res.ok) {
+      const text = await res.text();
+      if (!text.includes('challenge-error-text') && !text.includes('<title>Just a moment')) {
+        return text;
+      }
+    }
+  } catch {
+    // Rơi xuống proxy bên dưới.
+  }
+  try {
+    const res = await fetch(getReaderProxyUrl(url), {
+      headers: { Accept: 'text/html', 'X-Respond-With': 'html' },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (res.ok) return await res.text();
+  } catch {
+    // Hết đường.
+  }
+  return '';
+}
+
+let sitemapSlugs = null;
+let sitemapSlugsFetchedAt = 0;
+
+// Lấy toàn bộ slug truyện từ sitemap (file tĩnh dành cho crawler, không
+// bị Cloudflare chặn như trang tìm kiếm). Cache 6h trong bộ nhớ.
+async function fetchSitemapSlugs() {
+  if (sitemapSlugs && Date.now() - sitemapSlugsFetchedAt < 6 * 60 * 60 * 1000) {
+    return sitemapSlugs;
+  }
+  const indexText = await fetchSitemapText(`${BASE_URL}/sitemap.xml`);
+  const files = [...new Set(indexText.match(/sitemap-comic-[a-z0-9-]+\.xml/g) || [])];
+  const texts = await Promise.all(files.map((f) => fetchSitemapText(`${BASE_URL}/${f}`)));
+  const slugs = new Set();
+  for (const text of texts) {
+    for (const m of text.matchAll(/truyen-tranh\/([a-z0-9-]+)/g)) slugs.add(m[1]);
+  }
+  if (slugs.size === 0) throw new Error('Sitemap empty');
+  sitemapSlugs = [...slugs];
+  sitemapSlugsFetchedAt = Date.now();
+  return sitemapSlugs;
+}
+
+// Tìm truyện bằng sitemap khi trang /tim-kiem bị chặn: khớp từ khoá với
+// slug (dạng không dấu), rồi lấy chi tiết từng truyện để có bìa + chương
+// mới nhất (trang chi tiết không bị chặn).
+async function searchViaSitemap(query) {
+  const nq = normalizeForSlug(query);
+  if (!nq) return [];
+  const flat = nq.replace(/-/g, '');
+  const slugs = await fetchSitemapSlugs();
+  const starts = [];
+  const contains = [];
+  for (const slug of slugs) {
+    if (slug.startsWith(nq)) starts.push(slug);
+    else if (slug.includes(nq)) contains.push(slug);
+  }
+  let picked = [...starts, ...contains];
+  if (picked.length < 10 && flat && flat !== nq) {
+    const extra = slugs.filter((s) => s.replace(/-/g, '').includes(flat) && !picked.includes(s));
+    picked = [...picked, ...extra];
+  }
+  picked = picked.slice(0, 10);
+  const details = await Promise.allSettled(picked.map((slug) => getComicDetail(slug)));
+  return details
+    .filter((d) => d.status === 'fulfilled' && d.value && d.value.title)
+    .map((d) => {
+      const v = d.value;
+      const latest = v.chapters && v.chapters.length > 0 ? v.chapters[0] : null;
+      return {
+        slug: v.slug,
+        title: v.title,
+        cover: v.cover,
+        fallbackCover: v.fallbackCover || '',
+        timeAgo: '',
+        isHot: false,
+        latestChapter: latest ? latest.name : '',
+        latestChapterSlug: latest ? latest.slug : '',
+      };
+    });
+}
+
 // Chẩn đoán tạm thời: thử từng bước của đường tìm kiếm bằng 1 request
 // duy nhất và chỉ trả về mã trạng thái + độ dài + cờ challenge (không
 // trả nội dung, không trả cookie). Dùng để biết chính xác bước nào bị
@@ -247,7 +345,15 @@ export async function probeSearchPaths(query) {
     });
     return readProbe(res);
   });
-  return { query: q, probes: [cookieRes, noCookie, withCookie, suggest] };
+  const sitemapIndex = await probe('sitemap direct /sitemap.xml', async () => {
+    const res = await client.fetch(`${BASE_URL}/sitemap.xml`, { headers: DEFAULT_HEADERS });
+    return readProbe(res);
+  });
+  const sitemapComic = await probe('sitemap direct /sitemap-comic-new.xml', async () => {
+    const res = await client.fetch(`${BASE_URL}/sitemap-comic-new.xml`, { headers: DEFAULT_HEADERS });
+    return readProbe(res);
+  });
+  return { query: q, probes: [cookieRes, noCookie, withCookie, suggest, sitemapIndex, sitemapComic] };
 }
 
 function normalizeHref(href) {
@@ -500,17 +606,37 @@ export async function searchComics(query, page = 1) {
     // sách/truyện đọc được không cần cookie, còn bước lấy cookie ở
     // /doc-truyen hay lỗi trên IP chia sẻ của Vercel và kéo cả tìm kiếm
     // chết theo. Chỉ khi không-cookie lỗi mới dùng đường cũ (có cookie).
-    let html;
+    let html = null;
+    let directFailed = false;
     try {
       html = await fetchSearchPageOnce(targetPath);
     } catch {
-      html = await fetchHtml(targetPath, { useCookie: true });
+      try {
+        html = await fetchHtml(targetPath, { useCookie: true });
+      } catch {
+        html = null;
+        directFailed = true;
+      }
     }
-    const $ = cheerio.load(html);
-    let items = parseComicCards($);
-    // Trang tìm kiếm dùng khối div, không dùng .list_grid
-    if (items.length === 0) items = parseSearchCards($);
-    const pagination = parsePagination($, safePage);
+    let items = [];
+    let pagination = { page: safePage, totalPages: 1, hasNext: false };
+    if (html) {
+      const $ = cheerio.load(html);
+      items = parseComicCards($);
+      // Trang tìm kiếm dùng khối div, không dùng .list_grid
+      if (items.length === 0) items = parseSearchCards($);
+      pagination = parsePagination($, safePage);
+    }
+
+    // Nguồn chặn trang tìm kiếm: tìm trong sitemap (file tĩnh, không bị
+    // chặn) rồi lấy chi tiết từng truyện để có bìa + chương mới nhất.
+    if (items.length === 0) {
+      try {
+        items = await searchViaSitemap(q);
+      } catch {
+        items = [];
+      }
+    }
 
     // Fallback to live search endpoint if full search returned empty on page 1
     if (items.length === 0 && safePage === 1) {
@@ -526,6 +652,10 @@ export async function searchComics(query, page = 1) {
         latestChapterSlug: '',
       }));
     }
+
+    // Mọi đường đều lỗi (không phải "không có kết quả"): báo lỗi nguồn
+    // để UI hiện thông báo thử lại, thay vì "0 truyện" gây hiểu lầm.
+    if (items.length === 0 && directFailed) throw new Error('Upstream blocked');
 
     return { items, ...pagination };
   });
