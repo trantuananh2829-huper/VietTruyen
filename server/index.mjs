@@ -78,7 +78,9 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/genres', async (_req, res) => {
   try {
     const genres = await getGenres();
-    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
+    // The loai gan nhu khong doi: CDN giu 24h de lan mo sau khong phai
+    // scrape lai (~3,6s) nua.
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400');
     res.json({ genres });
   } catch (err) {
     sendUpstreamError(res, err);
@@ -96,7 +98,10 @@ app.get('/api/list', async (req, res) => {
       country: typeof req.query.country === 'string' ? req.query.country : '',
       page: typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1,
     });
-    res.setHeader('Cache-Control', 'public, max-age=120, s-maxage=600, stale-while-revalidate=3600');
+    // CDN giu 30 phut + SWR 1h: da so lan mo app se trung CDN (~0,5s)
+    // thay vi scrape len nguon (~4,5s). Du lieu 10-30 phut tuoi voi
+    // danh sach "moi ra lo" la khong nhan ra duoc.
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=1800, stale-while-revalidate=3600');
     res.json(data);
   } catch (err) {
     sendUpstreamError(res, err);

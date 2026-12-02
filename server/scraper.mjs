@@ -483,6 +483,13 @@ const TAB_ROUTES = {
   new: '/truyen-tranh-moi',
 };
 
+// Danh sach "moi ra lo" tren nguon doi vai phut/lan, nhung nguoi dung
+// khong phan biet duoc du lieu 2 phut hay 10 phut tuoi — cache 10 phut
+// de so lan scrape len nguon (moi lan ~4,5s) giam dang ke.
+const LIST_TTL_MS = 10 * 60 * 1000;
+// Khoa chong lam moi nen trung lap khi nhieu request cung gap cache het han.
+const refreshingLists = new Set();
+
 export async function getComicList({
   tab = 'latest',
   genre = '',
@@ -519,6 +526,32 @@ export async function getComicList({
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
+  // Cache vua het han: tra du lieu cu ngay (kem co stale) va lam moi nen,
+  // thay vi bat nguoi dung doi 4-5s cho lenh scrape len nguon. Lan mo
+  // sau (hoac CDN) se co du lieu moi. Tren serverless, viec lam moi nen
+  // co the bi dong bang giua chung — truong hop do request sau se fetch
+  // thuong nhu cu, khong mat du lieu.
+  const stale = getStale(cacheKey);
+  if (stale) {
+    if (!refreshingLists.has(cacheKey)) {
+      refreshingLists.add(cacheKey);
+      (async () => {
+        try {
+          const html = await fetchHtml(targetPath);
+          const $ = cheerio.load(html);
+          const items = parseComicCards($);
+          const pagination = parsePagination($, safePage);
+          setCached(cacheKey, { items, ...pagination }, LIST_TTL_MS);
+        } catch {
+          // Giu du lieu cu; request sau se thu lai.
+        } finally {
+          refreshingLists.delete(cacheKey);
+        }
+      })();
+    }
+    return { ...stale, stale: true };
+  }
+
   const result = await withStaleCache(cacheKey, async () => {
     const html = await fetchHtml(targetPath);
     const $ = cheerio.load(html);
@@ -527,7 +560,7 @@ export async function getComicList({
     return { items, ...pagination };
   });
 
-  if (!result.stale) setCached(cacheKey, result, 2 * 60 * 1000);
+  if (!result.stale) setCached(cacheKey, result, LIST_TTL_MS);
   return result;
 }
 

@@ -78,9 +78,6 @@ export function ExploreView({
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    setLoading(true);
-    setError('');
-
     // Thể loại + bộ lọc kết hợp được: thể loại chuyển thành category id
     // để gọi chung qua tìm kiếm nâng cao, thay vì lặng lẽ xóa bộ lọc.
     const genreId = selectedGenre?.id || '';
@@ -93,18 +90,42 @@ export function ExploreView({
       filter.sort !== '' ||
       filter.country !== '';
 
-    fetchComicList(
-      {
-        tab: !selectedGenre && !hasAdvanced ? activeTab : undefined,
-        genre: selectedGenre && !hasAdvanced ? selectedGenre.slug : undefined,
-        categories: hasAdvanced ? effectiveCategories : undefined,
-        status: hasAdvanced ? filter.status : undefined,
-        sort: hasAdvanced ? filter.sort : undefined,
-        country: hasAdvanced ? filter.country : undefined,
-        page,
-      },
-      ctrl.signal
-    )
+    // Cache cuc bo 5 phut (SWR): mo lai app/tab thi hien ngay danh sach
+    // cu trong luc fetch ban moi o nen, thay vi doi 4-5s xem skeleton.
+    const listParams = {
+      tab: !selectedGenre && !hasAdvanced ? activeTab : undefined,
+      genre: selectedGenre && !hasAdvanced ? selectedGenre.slug : undefined,
+      categories: hasAdvanced ? effectiveCategories : undefined,
+      status: hasAdvanced ? filter.status : undefined,
+      sort: hasAdvanced ? filter.sort : undefined,
+      country: hasAdvanced ? filter.country : undefined,
+      page,
+    };
+    const cacheKey = `vt:list:${JSON.stringify(listParams)}`;
+    let servedFromCache = false;
+    try {
+      const raw = sessionStorage.getItem(cacheKey);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved && Date.now() - saved.ts < 5 * 60 * 1000 && Array.isArray(saved.items)) {
+          servedFromCache = true;
+          setItems(saved.items);
+          setTotalPages(saved.totalPages || 1);
+          setHasNext(Boolean(saved.hasNext));
+          setStaleData(false);
+          setLoading(false);
+          setError('');
+        }
+      }
+    } catch {
+      // sessionStorage day/het han: bo qua, fetch nhu cu.
+    }
+    if (!servedFromCache) {
+      setLoading(true);
+      setError('');
+    }
+
+    fetchComicList(listParams, ctrl.signal)
       .then((res) => {
         if (ctrl.signal.aborted) return;
         setItems(res.items);
@@ -112,9 +133,25 @@ export function ExploreView({
         setHasNext(res.hasNext);
         setStaleData(Boolean(res.stale));
         setLoading(false);
+        try {
+          sessionStorage.setItem(
+            cacheKey,
+            JSON.stringify({
+              ts: Date.now(),
+              items: res.items,
+              totalPages: res.totalPages,
+              hasNext: res.hasNext,
+            })
+          );
+        } catch {
+          // Bo qua khi het quota.
+        }
       })
       .catch((err) => {
         if (ctrl.signal.aborted) return;
+        // Da co du lieu cache hien san thi giu nguyen, khong doi sang
+        // man hinh loi chi vi ban moi fetch hong.
+        if (servedFromCache) return;
         setError(err instanceof Error ? err.message : 'Không thể tải danh sách truyện');
         setLoading(false);
       });
@@ -303,11 +340,12 @@ export function ExploreView({
         ) : (
           <>
             <div className="comic-grid">
-              {items.map((comic) => (
+              {items.map((comic, idx) => (
                 <ComicCard
                   key={comic.slug}
                   comic={comic}
                   offlineCount={offlineCounts[comic.slug]}
+                  eager={idx < 6}
                   onSelect={onOpenComic}
                 />
               ))}

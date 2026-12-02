@@ -7,6 +7,9 @@ interface ComicCardProps {
   comic: ComicSummary;
   badgeText?: string;
   offlineCount?: number;
+  // Hang dau man hinh: tai anh ngay (eager) thay vi doi lazy-load,
+  // de bia hien cung luc voi danh sach thay vi hien sau ~1s.
+  eager?: boolean;
   onSelect: (slug: string) => void;
 }
 
@@ -19,7 +22,7 @@ function teenTimeAgo(raw?: string): string {
   return `${m[1]} ${m[2].toLowerCase()} trước`;
 }
 
-export function ComicCard({ comic, badgeText, offlineCount, onSelect }: ComicCardProps) {
+export function ComicCard({ comic, badgeText, offlineCount, eager, onSelect }: ComicCardProps) {
   const [useFallback, setUseFallback] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -46,7 +49,7 @@ export function ComicCard({ comic, badgeText, offlineCount, onSelect }: ComicCar
           <img
             src={src}
             alt={comic.title}
-            loading="lazy"
+            loading={eager ? 'eager' : 'lazy'}
             decoding="async"
             className="comic-cover"
             onError={() => {
