@@ -2594,3 +2594,26 @@ body {
   flex: 1 1 100%;
   width: auto;
 }
+
+/* Mẫu 1 đã duyệt 02/12/2026 — màn chi tiết: tiêu đề top bar + toolbar chương */
+/* Tiêu đề top bar: 18px, 1 dòng, thẳng (không nghiêng)
+   Đo thực tế 02/12/2026: 19px bị cắt 2px với tựa dài "Bái Kiến Giáo Chủ Đại Nhân", 18px vừa khít */
+.detail-top-title {
+  font-size: 18px;
+}
+
+/* Toolbar chương: tách 2 hàng — hàng 1 tiêu đề, hàng 2 hai nút nhỏ, không tràn viền */
+.chapter-toolbar {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.chapter-toolbar h3 {
+  flex: 1 1 100%;
+  font-size: 18px;
+}
+
+.mini-pill {
+  font-size: 15px;
+  padding: 8px 14px;
+}
