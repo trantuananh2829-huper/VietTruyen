@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowCurve, ChevronLeft, ChevronRight, Flame, Moon, Play, RefreshCw, SlidersHorizontal, Sun, X } from './icons';
 import type { ComicSummary, FilterState, Genre, HistoryEntry } from '../types';
 import { fetchComicList, proxyImageUrl } from '../lib/api';
+import { BRAND_BANNER } from '../lib/brandBanner';
 import { ComicCard } from './ComicCard';
 import { FilterSheet } from './FilterSheet';
 
@@ -135,10 +136,8 @@ export function ExploreView({
 
   return (
     <div className="screen">
-      <header className="top-bar">
-        <div className="brand">
-          <h1 className="brand-title">ViệtTruyện</h1>
-        </div>
+      <header className="top-bar home-top-bar">
+        <img className="brand-banner" src={BRAND_BANNER} alt="ViệtTruyện" />
         <div className="top-bar-actions">
           <button
             type="button"

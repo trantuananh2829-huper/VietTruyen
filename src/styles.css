@@ -2617,3 +2617,29 @@ body {
   font-size: 15px;
   padding: 8px 14px;
 }
+
+/* Tiêu đề trang chủ: banner ảnh VIỆT TRUYỆN texture manga trắng đen (đã duyệt 02/12/2026)
+   Masthead cuộn theo trang (không sticky — banner cao ~150px, giữ sticky sẽ che mất nội dung) */
+.home-top-bar {
+  position: static;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.brand-banner {
+  display: block;
+  width: 100%;
+  max-width: 620px;
+  margin-left: auto;
+  margin-right: auto;
+  height: auto;
+  border: 2.5px solid var(--ink);
+  border-radius: 18px 26px 15px 23px / 23px 15px 26px 18px;
+  transform: rotate(-0.8deg);
+  box-shadow: var(--shadow);
+}
+
+.home-top-bar .top-bar-actions {
+  align-self: flex-end;
+}
