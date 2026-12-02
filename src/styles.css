@@ -2645,6 +2645,11 @@ body {
   align-items: stretch;
   gap: 6px;
   padding-bottom: 6px;
+  /* Tieu de da tach nen 02/12/2026: header trong suot de nen doodle
+     hien xuyen qua sau chu (truoc day nen dac var(--paper) cua
+     .top-bar de lai mot dai toi sau tieu de). */
+  background: transparent;
+  border-bottom: none;
 }
 
 /* Tieu de tach nen 02/12/2026 — chi con chu VIET TRUYEN (WebP trong suot),
