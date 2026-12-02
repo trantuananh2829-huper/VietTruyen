@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Item, Pressable, Stagger, fadeUp, spring } from '../lib/anim';
+import { Item, Pressable, Stagger, fadeUp } from '../lib/anim';
 import { ArrowCurve, ChevronLeft, ChevronRight, Flame, Moon, Play, RefreshCw, SlidersHorizontal, Sun, X } from './icons';
 import type { ComicSummary, FilterState, Genre, HistoryEntry } from '../types';
 import { fetchComicList, proxyImageUrl } from '../lib/api';
@@ -258,13 +258,6 @@ export function ExploreView({
                 className={`tab-pill ${isActive ? 'tab-pill-active' : ''}`}
                 onClick={() => handleSelectTab(t.id)}
               >
-                {isActive && (
-                  <motion.span
-                    layoutId="rank-tab-pill"
-                    className="anim-pill anim-pill-solid"
-                    transition={spring}
-                  />
-                )}
                 <span className="anim-pill-content">{t.label}</span>
               </Item>
             );
