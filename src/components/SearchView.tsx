@@ -6,6 +6,7 @@ import type { ComicSummary, Genre, SuggestItem } from '../types';
 import { fetchSearchComics, fetchSuggestions, proxyImageUrl } from '../lib/api';
 import { addRecentSearch, clearRecentSearches, loadRecentSearches } from '../lib/storage';
 import { ComicCard } from './ComicCard';
+import { SuggestSkeleton } from './Skeleton';
 
 interface SearchViewProps {
   genres: Genre[];
@@ -18,6 +19,7 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
   const [input, setInput] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [suggestions, setSuggestions] = useState<SuggestItem[]>([]);
+  const [suggestLoading, setSuggestLoading] = useState(false);
   const [results, setResults] = useState<ComicSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -28,7 +30,9 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
   useEffect(() => {
     const trimmed = input.trim();
     if (trimmed.length < 2 || trimmed === submittedQuery) {
+      suggestAbortRef.current?.abort();
       setSuggestions([]);
+      setSuggestLoading(false);
       return;
     }
 
@@ -36,11 +40,15 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
       suggestAbortRef.current?.abort();
       const ctrl = new AbortController();
       suggestAbortRef.current = ctrl;
+      setSuggestLoading(true);
       fetchSuggestions(trimmed, ctrl.signal)
         .then((items) => {
           if (!ctrl.signal.aborted) setSuggestions(items.slice(0, 8));
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (!ctrl.signal.aborted) setSuggestLoading(false);
+        });
     }, 280);
 
     return () => window.clearTimeout(timer);
@@ -120,7 +128,9 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
       </header>
 
       <div className="screen-content">
-        {suggestions.length > 0 && (
+        {suggestLoading && suggestions.length === 0 ? (
+          <SuggestSkeleton count={3} />
+        ) : suggestions.length > 0 ? (
           <Stagger className="suggest-list" stagger={0.03}>
             {suggestions.map((item) => (
               <Item
@@ -139,7 +149,7 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
               </Item>
             ))}
           </Stagger>
-        )}
+        ) : null}
 
         {submittedQuery ? (
           <>

@@ -40,6 +40,10 @@ html,
 body {
   margin: 0;
   padding: 0;
+  /* Chống tràn ngang toàn trang: clip giữ nguyên sticky; hidden là
+     fallback cho trình duyệt cũ chưa hỗ trợ clip. */
+  overflow-x: hidden;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--text);
   font-family: 'Be Vietnam Pro', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -276,29 +280,18 @@ img {
   flex-shrink: 0;
 }
 
-/* Horizontal Scroll Strips */
-/* Mẫu 2 đã duyệt 02/12/2026 — hết cắt nửa chữ/hộp: padding cuối + snap về
-   đầu item + fade mờ mép phải báo còn nội dung để vuốt */
-.h-scroll {
+/* Bỏ cuộn ngang 02/12/2026: 2 dải tab + thể loại xếp wrap nhiều dòng
+   thay vì vuốt ngang; giữ nghiêng từng tab + gạch chân tab active. */
+.tabs-strip,
+.genre-strip {
   display: flex;
+  flex-wrap: wrap;
   gap: 7px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 4px;
-  padding-right: 16px;
-  scroll-padding-right: 16px;
-  scroll-snap-type: x proximity;
-  -webkit-mask-image: linear-gradient(to right, #000 90%, transparent 100%);
-  mask-image: linear-gradient(to right, #000 90%, transparent 100%);
 }
 
-.h-scroll > * {
+.tabs-strip > *,
+.genre-strip > * {
   flex-shrink: 0;
-  scroll-snap-align: start;
-}
-
-.h-scroll::-webkit-scrollbar {
-  display: none;
 }
 
 .tabs-strip {
@@ -510,6 +503,60 @@ img {
   50% {
     opacity: 1;
   }
+}
+
+/* Hollow loading dùng chung (src/components/Skeleton.tsx) */
+.skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.skeleton-row .skeleton-line {
+  margin: 0;
+}
+
+.skeleton-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skeleton-thumb {
+  width: 40px;
+  height: 52px;
+  border-radius: 7px;
+  background: var(--surface-elevated);
+  animation: pulse 1.3s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+.skeleton-thumb-lg {
+  width: 52px;
+  height: 70px;
+}
+
+.skeleton-btn {
+  height: 44px;
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  animation: pulse 1.3s ease-in-out infinite;
+}
+
+.skeleton-btn-flex {
+  flex: 1;
+}
+
+.skeleton-poster {
+  width: 104px;
+  height: 146px;
+  aspect-ratio: auto;
+  border-radius: 11px;
+  flex-shrink: 0;
 }
 
 /* Pagination */
@@ -1483,6 +1530,13 @@ img {
 .reader-page-wrap {
   width: 100%;
   line-height: 0;
+  /* Không render trang ngoài màn hình (mạng chậm đỡ nặng). Chiều cao ước
+     lượng giữ chỗ để không nhảy cuộn; IntersectionObserver đo trang hiện
+     tại vẫn chạy vì khung layout của trang vẫn tồn tại. Chiều cao thật
+     từng trang đã được đo khi ảnh về (pageHeightsRef) để bù cuộn khi bỏ
+     chương cũ, nên ước lượng ở đây không làm lệch vị trí đọc. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 700px;
 }
 
 .reader-page-img {
@@ -1491,6 +1545,47 @@ img {
   display: block;
   user-select: none;
   -webkit-user-drag: none;
+  transition: opacity 0.3s ease;
+}
+
+.reader-page-img.is-loading {
+  opacity: 0;
+}
+
+.reader-page-img.is-loaded {
+  opacity: 1;
+}
+
+/* Giữ chỗ cho trang chưa về: đúng tỉ lệ trang truyện, tránh nhảy layout. */
+.reader-page-skeleton {
+  aspect-ratio: 3 / 4.15;
+  border-radius: 0;
+  width: 100%;
+}
+
+.reader-loading-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+/* Khối nối chương sau: giữ chỗ ở cuối canvas khi prefetch đang chạy. */
+.chapter-join {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0 0;
+}
+
+.chapter-join-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 4px 16px;
 }
 
 .reader-img-error {
@@ -1928,12 +2023,13 @@ img {
   flex-shrink: 0;
 }
 
-/* Vạch nối giữa 2 chương khi đọc liền mạch — cố ý làm mờ nhạt */
+/* Vạch nối giữa 2 chương khi đọc liền mạch — cố ý làm mờ nhạt, nối sát:
+   padding trên rút từ 22px xuống 12px để cuối chương trước sát đầu chương sau. */
 .chapter-seam {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 22px 16px 10px;
+  padding: 12px 16px 8px;
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 700;
@@ -2807,8 +2903,130 @@ body {
   .anim-switch,
   .anim-switch-knob,
   .search-form,
-  .chap-search-input {
+  .chap-search-input,
+  .skeleton-box,
+  .skeleton-line,
+  .skeleton-thumb,
+  .skeleton-btn,
+  .reader-page-img {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* === Tap size tối thiểu 44px — 02/12/2026 ===
+   Mọi element bấm được đạt vùng chạm 44x44px. Dùng min-height/min-width
+   + căn giữa (không phóng font/icon) để không vỡ layout. Viết ở cuối
+   file để thắng mọi rule trước đó (base + paper doodle). */
+.icon-btn,
+.icon-btn-ghost,
+.icon-btn-accent {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.reader-icon-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.icon-pill {
+  height: 44px;
+  min-height: 44px;
+}
+
+.nav-item {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.chip,
+.genre-mini,
+.mini-pill {
+  min-height: 44px;
+}
+
+.tab-pill {
+  min-height: 44px;
+  padding-top: 8px;
+  padding-bottom: 12px;
+}
+
+.seg-btn,
+.theme-opt {
+  min-height: 44px;
+}
+
+.drawer-chap-row {
+  min-height: 44px;
+}
+
+.btn-primary,
+.btn-secondary,
+.btn-danger-outline,
+.btn-sm {
+  min-height: 44px;
+}
+
+.text-btn {
+  min-height: 44px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.search-clear {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.search-form {
+  height: 48px;
+}
+
+.page-btn,
+.reader-nav-btn {
+  min-height: 44px;
+}
+
+.chapter-row-main,
+.offline-chap-btn {
+  min-height: 44px;
+}
+
+.genre-tile,
+.clear-filter-btn {
+  min-height: 44px;
+}
+
+.toggle-row,
+.popover-toggle {
+  min-height: 44px;
+}
+
+.reader-title-block {
+  min-height: 44px;
+  justify-content: center;
+}
+
+.reader-scrubber input[type='range'] {
+  min-height: 44px;
+}
+
+/* Ô chọn chương (select mode): giữ ô vuông 22px nhưng mở rộng vùng chạm
+   bằng ::after để không che mất nút bên cạnh; hàng chương vẫn là vùng
+   chạm chính và đã ≥44px. */
+.check-box {
+  position: relative;
+}
+
+.check-box::after {
+  content: '';
+  position: absolute;
+  inset: -11px;
 }

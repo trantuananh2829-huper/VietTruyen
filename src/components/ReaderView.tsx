@@ -12,6 +12,7 @@ import type {
 } from '../types';
 import { fetchChapterContent, fetchComicDetail, proxyImageUrl } from '../lib/api';
 import { getOfflineChapter, getOfflineComic } from '../lib/storage';
+import { ChapterRowSkeleton, ReaderPageSkeleton } from './Skeleton';
 
 const PROMO_ASPECT = 1.9; // ảnh quảng cáo/banner ngang ở đầu hoặc cuối chương
 const MAX_LOADED_CHAPTERS = 3; // tối đa số chương giữ trong DOM khi đọc liền mạch
@@ -64,19 +65,24 @@ function ReaderPageImage({
   chapterSlug,
   totalImages,
   onVisible,
+  onMeasure,
 }: {
   image: RenderImage;
   chapterSlug: string;
   totalImages: number;
   onVisible: (chapterSlug: string, index: number) => void;
+  onMeasure: (chapterSlug: string, index: number, height: number) => void;
 }) {
   const [src, setSrc] = useState(image.src);
   const [usedFallback, setUsedFallback] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [autoRetried, setAutoRetried] = useState(false);
   const [promoCollapsed, setPromoCollapsed] = useState(false);
   const [promoChecked, setPromoChecked] = useState(false);
   const elRef = useRef<HTMLDivElement | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
   const reduced = useReducedMotion();
 
   // Trang quảng cáo của nhóm dịch thường là banner ngang nằm ở 2 trang đầu
@@ -87,9 +93,25 @@ function ReaderPageImage({
     setSrc(image.src);
     setUsedFallback(false);
     setFailed(false);
+    setLoaded(false);
+    setAutoRetried(false);
     setPromoCollapsed(false);
     setPromoChecked(false);
+    return () => {
+      if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+    };
   }, [image.src]);
+
+  // Đo chiều cao thật của trang khi ảnh đã về (hoặc khi thu gọn quảng cáo):
+  // dùng để bù cuộn khi chương cũ phía trên bị bỏ khỏi DOM. Không đo bằng
+  // getBoundingClientRect lúc bỏ chương vì content-visibility có thể chỉ
+  // còn giữ chiều cao ước lượng cho trang ngoài màn hình.
+  useEffect(() => {
+    const node = elRef.current;
+    if (!node) return;
+    const h = node.offsetHeight;
+    if (h > 0) onMeasure(chapterSlug, image.index, h);
+  }, [loaded, promoCollapsed, failed, chapterSlug, image.index, onMeasure]);
 
   useEffect(() => {
     const node = elRef.current;
@@ -110,19 +132,31 @@ function ReaderPageImage({
     if (!usedFallback && image.fallbackSrc && image.fallbackSrc !== src) {
       setUsedFallback(true);
       setSrc(image.fallbackSrc);
-    } else {
-      setFailed(true);
+      return;
     }
+    // Mạng chậm: tự thử lại 1 lần sau ~1,5s trước khi hiện nút "Tải lại".
+    if (!autoRetried) {
+      setAutoRetried(true);
+      retryTimerRef.current = window.setTimeout(() => {
+        const sep = src.includes('?') ? '&' : '?';
+        setSrc(`${src}${sep}_r=${Date.now()}`);
+      }, 1500);
+      return;
+    }
+    setFailed(true);
   };
 
   const handleRetry = () => {
     setFailed(false);
+    setLoaded(false);
+    setAutoRetried(false);
     setRetryCount((c) => c + 1);
     const sep = image.src.includes('?') ? '&' : '?';
     setSrc(`${image.src}${sep}_r=${Date.now()}`);
   };
 
   const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    setLoaded(true);
     if (promoChecked || !isEdgePage) return;
     setPromoChecked(true);
     const img = e.currentTarget;
@@ -173,15 +207,19 @@ function ReaderPageImage({
           Trang quảng cáo — bấm để xem
         </button>
       ) : (
-        <img
-          src={src}
-          alt={`Trang ${image.index + 1}`}
-          loading={image.index < 3 ? 'eager' : 'lazy'}
-          decoding="async"
-          className="reader-page-img"
-          onLoad={handleLoad}
-          onError={handleError}
-        />
+        <>
+          {!loaded && <div className="skeleton-box reader-page-skeleton" aria-hidden="true" />}
+          <img
+            src={src}
+            alt={`Trang ${image.index + 1}`}
+            loading={image.index < 2 ? 'eager' : 'lazy'}
+            fetchPriority={image.index === 0 ? 'high' : undefined}
+            decoding="async"
+            className={`reader-page-img ${loaded ? 'is-loaded' : 'is-loading'}`}
+            onLoad={handleLoad}
+            onError={handleError}
+          />
+        </>
       )}
     </motion.div>
   );
@@ -213,6 +251,9 @@ export function ReaderView({
   const [scrollPercent, setScrollPercent] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
   const [activeSlug, setActiveSlug] = useState(chapterSlug);
+  // Chương sau đang được nối (prefetch đang chạy): hiện skeleton nối chương
+  // ở cuối canvas thay vì để đoạn trắng. null khi không nối gì.
+  const [joiningSlug, setJoiningSlug] = useState<string | null>(null);
   const reduced = useReducedMotion();
 
   const chaptersRef = useRef<LoadedChapter[]>([]);
@@ -220,6 +261,10 @@ export function ReaderView({
   const loadingSlugsRef = useRef<Set<string>>(new Set());
   const failedPrefetchRef = useRef<Set<string>>(new Set());
   const sectionRefs = useRef(new Map<string, HTMLElement | null>());
+  // Chiều cao thật từng trang đã đo được (khi ảnh về): dùng để bù cuộn
+  // khi bỏ chương cũ — không đo lúc bỏ vì content-visibility chỉ còn
+  // chiều cao ước lượng cho trang ngoài màn hình.
+  const pageHeightsRef = useRef(new Map<string, number>());
   const progressRef = useRef({
     slug: '',
     title: '',
@@ -311,6 +356,13 @@ export function ReaderView({
     [cachedComic, historyEntry]
   );
 
+  const handleMeasurePage = useCallback(
+    (slug: string, index: number, height: number) => {
+      pageHeightsRef.current.set(`${slug}:${index}`, height);
+    },
+    []
+  );
+
   const appendChapter = useCallback(
     (ch: LoadedChapter) => {
       const prev = chaptersRef.current;
@@ -319,12 +371,41 @@ export function ReaderView({
       let dropHeight = 0;
       if (prev.length >= MAX_LOADED_CHAPTERS) {
         dropSlug = prev[0].chapterSlug;
-        const el = sectionRefs.current.get(dropSlug);
-        if (el) dropHeight = el.getBoundingClientRect().height;
+        const dropped = prev[0];
+        // Dải phân cách của chương kế (idx 1) cũng biến mất khi chương đầu
+        // bị bỏ (nó thành idx 0) — cộng thêm để vị trí đọc không lệch.
+        const nextSeam =
+          prev.length > 1
+            ? (sectionRefs.current
+                .get(prev[1].chapterSlug)
+                ?.querySelector('.chapter-seam')
+                ?.getBoundingClientRect().height ?? 0)
+            : 0;
+        // Ưu tiên tổng chiều cao trang đã đo được; trang nào chưa đo thì
+        // ước lượng 600px.
+        let measured = 0;
+        let unmeasured = 0;
+        for (let i = 0; i < dropped.images.length; i++) {
+          const h = pageHeightsRef.current.get(`${dropSlug}:${i}`);
+          if (h) measured += h;
+          else unmeasured++;
+        }
+        if (unmeasured === 0 && measured > 0) {
+          dropHeight = measured + nextSeam;
+        } else {
+          const el = sectionRefs.current.get(dropSlug);
+          if (el) dropHeight = el.getBoundingClientRect().height;
+          if (dropHeight <= 0) dropHeight = measured + unmeasured * 600;
+          dropHeight += nextSeam;
+        }
       }
       const next = dropSlug ? [...prev.slice(1), ch] : [...prev, ch];
       if (dropSlug) {
         prev[0].blobUrls.forEach((u) => URL.revokeObjectURL(u));
+        // Dọn chiều cao đã đo của chương vừa bỏ để map không phình mãi.
+        for (const key of Array.from(pageHeightsRef.current.keys())) {
+          if (key.startsWith(`${dropSlug}:`)) pageHeightsRef.current.delete(key);
+        }
       }
       chaptersRef.current = next;
       setChapters(next);
@@ -346,6 +427,7 @@ export function ReaderView({
       if (!slug || loadingSlugsRef.current.has(slug)) return;
       if (chaptersRef.current.some((c) => c.chapterSlug === slug)) return;
       loadingSlugsRef.current.add(slug);
+      setJoiningSlug(slug);
       try {
         const signal =
           prefetchAbortRef.current?.signal ?? new AbortController().signal;
@@ -360,6 +442,7 @@ export function ReaderView({
         setChapters((prev) => [...prev]);
       } finally {
         loadingSlugsRef.current.delete(slug);
+        setJoiningSlug((prev) => (prev === slug ? null : prev));
       }
     },
     [appendChapter, loadChapterData]
@@ -488,27 +571,45 @@ export function ReaderView({
     onSaveProgress({ ...progressRef.current });
   }, [activeSlug, chapters, historyEntry, onSaveProgress]);
 
-  // Đang đọc chương cuối trong hàng đợi thì nối tiếp chương sau.
+  // Nối chương sau sớm: đang đọc chương cuối trong hàng đợi thì nối ngay;
+  // đang ở chương kế cuối mà còn ~3 trang cuối hoặc đã cuộn qua 70%
+  // chương đó thì cũng nối sớm, để tới cuối chương là có chương sau ngay.
   useEffect(() => {
     if (!settings.autoNextChapter || chapters.length === 0) return;
     const last = chapters[chapters.length - 1];
-    if (activeSlug === last.chapterSlug && last.nextChapter) {
+    if (!last.nextChapter) return;
+    const activeIdx = chapters.findIndex((c) => c.chapterSlug === activeSlug);
+    if (activeIdx === -1) return;
+    const isLast = activeSlug === last.chapterSlug;
+    const active = chapters[activeIdx];
+    const nearEnd =
+      active.images.length > 0 &&
+      (currentPage >= active.images.length - 3 || scrollPercent >= 70);
+    if (isLast || (activeIdx === chapters.length - 2 && nearEnd)) {
       void prefetchChapter(last.nextChapter);
     }
-  }, [activeSlug, chapters, settings.autoNextChapter, prefetchChapter]);
+  }, [activeSlug, chapters, settings.autoNextChapter, prefetchChapter, currentPage, scrollPercent]);
 
-  // Tải trước ảnh: đang đọc trang N thì tải sẵn 2 trang sau (và 2 trang
-  // đầu của chương kế khi sắp hết chương) để cuộn tới là có ảnh ngay,
-  // không phải chờ proxy tải từng ảnh (~1-2s/ảnh).
+  // Tải trước ảnh: đang đọc trang N thì tải sẵn 2 trang sau, và tải sẵn
+  // 2 ảnh đầu của chương kế ngay khi chương đó vừa nối xong (không chờ
+  // tới gần hết chương) để cuộn tới là có ảnh ngay. Chế độ tiết kiệm dữ
+  // liệu (saveData) thì tắt hẳn preload — chỉ tải khi cuộn tới.
   const preloadedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (chapters.length === 0 || !activeChapter) return;
+    if (
+      typeof navigator !== 'undefined' &&
+      (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+        ?.saveData
+    ) {
+      return;
+    }
     const urls: string[] = [];
     const imgs = activeChapter.images || [];
     for (let i = currentPage + 1; i <= currentPage + 2 && i < imgs.length; i++) {
       urls.push(imgs[i].src);
     }
-    if (currentPage >= imgs.length - 3 && activeChapter.nextChapter) {
+    if (activeChapter.nextChapter) {
       const next = chapters.find((c) => c.chapterSlug === activeChapter.nextChapter);
       if (next) {
         for (let i = 0; i < Math.min(2, next.images.length); i++) {
@@ -750,9 +851,9 @@ export function ReaderView({
         }}
       >
         {loading && chapters.length === 0 ? (
-          <div className="reader-state-box">
-            <Loader2 size={30} className="spin" />
-            <span>Đang tải trang truyện...</span>
+          <div className="reader-loading-skeleton" role="status" aria-label="Đang tải trang truyện">
+            <ReaderPageSkeleton />
+            <ReaderPageSkeleton />
           </div>
         ) : error && chapters.length === 0 ? (
           <div className="reader-state-box" onClick={(e) => e.stopPropagation()}>
@@ -791,11 +892,25 @@ export function ReaderView({
                       chapterSlug={ch.chapterSlug}
                       totalImages={ch.images.length}
                       onVisible={handleVisiblePage}
+                      onMeasure={handleMeasurePage}
                     />
                   ))}
                 </div>
               </motion.section>
             ))}
+
+            {/* Đang nối chương sau: khối skeleton giữ chỗ ở cuối canvas để
+                không bao giờ có đoạn trắng; biến mất khi nối xong hoặc khi
+                hiện thẻ kết chương (hết truyện / tắt đọc liền mạch / nối lỗi). */}
+            {joiningSlug && !showEndCard && (
+              <div className="chapter-join" role="status">
+                <span className="chapter-join-label">
+                  <Loader2 size={15} className="spin" />
+                  Đang nối chương sau…
+                </span>
+                <ReaderPageSkeleton />
+              </div>
+            )}
 
             {/* Thẻ kết chương: chỉ hiện khi hết truyện, tắt đọc liền mạch,
                 hoặc nối chương sau thất bại */}
@@ -971,7 +1086,7 @@ export function ReaderView({
         </div>
         <div className="sheet-body chapter-drawer-list">
           {chaptersList.length === 0 ? (
-            <p className="muted-sm">Đang tải danh sách chương...</p>
+            <ChapterRowSkeleton count={6} />
           ) : (
             chaptersList.map((ch) => {
               const active = ch.slug === activeSlug;

@@ -11,6 +11,7 @@ import type {
 } from '../types';
 import { fetchChapterContent, fetchComicDetail, proxyImageUrl } from '../lib/api';
 import { getOfflineComic } from '../lib/storage';
+import { DetailHeroSkeleton } from './Skeleton';
 
 interface ComicDetailViewProps {
   slug: string;
@@ -164,10 +165,7 @@ export function ComicDetailView({
 
       <div className="screen-content detail-content">
         {loading ? (
-          <div className="center-loader">
-            <Loader2 size={28} className="spin" />
-            <span>Đang tải thông tin truyện...</span>
-          </div>
+          <DetailHeroSkeleton />
         ) : error || !comic ? (
           <div className="empty-box">
             <p>{error || 'Không tìm thấy truyện'}</p>

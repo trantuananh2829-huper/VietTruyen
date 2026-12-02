@@ -6,11 +6,13 @@ import type { FavoriteEntry, HistoryEntry, OfflineChapterMeta } from '../types';
 import { proxyImageUrl } from '../lib/api';
 import { formatBytes, formatRelativeTime } from '../lib/storage';
 import { ComicCard } from './ComicCard';
+import { HistoryRowSkeleton } from './Skeleton';
 
 interface LibraryViewProps {
   favorites: FavoriteEntry[];
   history: HistoryEntry[];
   offlineChapters: OfflineChapterMeta[];
+  offlineLoading: boolean;
   onOpenComic: (slug: string) => void;
   onOpenChapter: (chapterSlug: string) => void;
   onRemoveHistory: (slug: string) => void;
@@ -25,6 +27,7 @@ export function LibraryView({
   favorites,
   history,
   offlineChapters,
+  offlineLoading,
   onOpenComic,
   onOpenChapter,
   onRemoveHistory,
@@ -224,7 +227,9 @@ export function LibraryView({
           ))}
 
         {subTab === 'offline' &&
-          (offlineGroups.length === 0 ? (
+          (offlineLoading && offlineGroups.length === 0 ? (
+            <HistoryRowSkeleton count={3} />
+          ) : offlineGroups.length === 0 ? (
             <motion.div
               className="empty-box"
               variants={fadeUp}

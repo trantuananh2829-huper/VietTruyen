@@ -7,6 +7,7 @@ import { fetchComicList, proxyImageUrl } from '../lib/api';
 import { BRAND_BANNER } from '../lib/brandBanner';
 import { ComicCard } from './ComicCard';
 import { FilterSheet } from './FilterSheet';
+import { ResumeBannerSkeleton } from './Skeleton';
 
 interface ExploreViewProps {
   genres: Genre[];
@@ -197,42 +198,45 @@ export function ExploreView({
       </header>
 
       <div className="screen-content">
-        {latestHistory && (
-          <motion.div
-            className="resume-banner"
-            variants={fadeUp}
-            initial="hidden"
-            animate="show"
-          >
-            <Pressable
-              className="resume-banner-main"
-              onClick={() => onResumeChapter(latestHistory.chapterSlug)}
-              hoverScale={1}
-              tapScale={0.98}
+        {latestHistory &&
+          (loading && items.length === 0 ? (
+            <ResumeBannerSkeleton />
+          ) : (
+            <motion.div
+              className="resume-banner"
+              variants={fadeUp}
+              initial="hidden"
+              animate="show"
             >
-              <img
-                src={proxyImageUrl(latestHistory.cover)}
-                alt={latestHistory.title}
-                className="resume-thumb"
-              />
-              <div className="resume-meta">
-                <span className="resume-label">
-                  <Flame size={13} /> Đang cày dở
+              <Pressable
+                className="resume-banner-main"
+                onClick={() => onResumeChapter(latestHistory.chapterSlug)}
+                hoverScale={1}
+                tapScale={0.98}
+              >
+                <img
+                  src={proxyImageUrl(latestHistory.cover)}
+                  alt={latestHistory.title}
+                  className="resume-thumb"
+                />
+                <div className="resume-meta">
+                  <span className="resume-label">
+                    <Flame size={13} /> Đang cày dở
+                  </span>
+                  <strong className="resume-title">{latestHistory.title}</strong>
+                  <span className="resume-chap">
+                    {latestHistory.chapterName} • cày được {Math.round(latestHistory.scrollPercent)}% rồi
+                  </span>
+                  <span className="resume-progress">
+                    <i style={{ width: `${Math.round(latestHistory.scrollPercent)}%` }} />
+                  </span>
+                </div>
+                <span className="resume-play">
+                  <Play size={16} fill="currentColor" />
                 </span>
-                <strong className="resume-title">{latestHistory.title}</strong>
-                <span className="resume-chap">
-                  {latestHistory.chapterName} • cày được {Math.round(latestHistory.scrollPercent)}% rồi
-                </span>
-                <span className="resume-progress">
-                  <i style={{ width: `${Math.round(latestHistory.scrollPercent)}%` }} />
-                </span>
-              </div>
-              <span className="resume-play">
-                <Play size={16} fill="currentColor" />
-              </span>
-            </Pressable>
-          </motion.div>
-        )}
+              </Pressable>
+            </motion.div>
+          ))}
 
         {latestHistory && (
           <motion.div
@@ -245,7 +249,7 @@ export function ExploreView({
           </motion.div>
         )}
 
-        <Stagger className="h-scroll tabs-strip" stagger={0.04} role="tablist">
+        <Stagger className="tabs-strip" stagger={0.04} role="tablist">
           {RANK_TABS.map((t) => {
             const isActive = !selectedGenre && !hasFilter && activeTab === t.id;
             return (
@@ -265,7 +269,7 @@ export function ExploreView({
         </Stagger>
 
         {quickGenres.length > 0 && (
-          <Stagger className="h-scroll genre-strip" stagger={0.03}>
+          <Stagger className="genre-strip" stagger={0.03}>
             {quickGenres.map((g) => (
               <Item
                 as="button"

@@ -76,6 +76,7 @@ export default function App() {
   const [favorites, setFavorites] = useState<FavoriteEntry[]>(() => loadFavorites());
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [offlineChapters, setOfflineChapters] = useState<OfflineChapterMeta[]>([]);
+  const [offlineLoading, setOfflineLoading] = useState(true);
   const [downloads, setDownloads] = useState<Record<string, DownloadProgress>>({});
   const [genres, setGenres] = useState<Genre[]>([]);
   const [selectedGenre, setSelectedGenre] = useState<Genre | null>(null);
@@ -131,7 +132,8 @@ export default function App() {
   useEffect(() => {
     listOfflineChaptersMeta()
       .then(setOfflineChapters)
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setOfflineLoading(false));
     fetchGenres()
       .then(setGenres)
       .catch(() => {});
@@ -411,6 +413,7 @@ export default function App() {
           favorites={favorites}
           history={history}
           offlineChapters={offlineChapters}
+          offlineLoading={offlineLoading}
           onOpenComic={openComic}
           onOpenChapter={(chapSlug) => openChapter(chapSlug)}
           onRemoveHistory={handleRemoveHistory}
