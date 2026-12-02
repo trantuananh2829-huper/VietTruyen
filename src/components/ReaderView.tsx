@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
   List,
   Loader2,
+  Megaphone,
   Moon,
   RefreshCw,
   Settings2,
@@ -24,6 +26,9 @@ import type {
 } from '../types';
 import { fetchChapterContent, fetchComicDetail, proxyImageUrl } from '../lib/api';
 import { getOfflineChapter, getOfflineComic } from '../lib/storage';
+
+const PROMO_ASPECT = 1.9; // ảnh quảng cáo/banner ngang ở đầu hoặc cuối chương
+const MAX_LOADED_CHAPTERS = 3; // tối đa số chương giữ trong DOM khi đọc liền mạch
 
 interface ReaderViewProps {
   chapterSlug: string;
@@ -65,25 +70,38 @@ interface LoadedChapter {
   nextChapter: string | null;
   images: RenderImage[];
   isOffline: boolean;
+  blobUrls: string[];
 }
 
 function ReaderPageImage({
   image,
+  chapterSlug,
+  totalImages,
   onVisible,
 }: {
   image: RenderImage;
-  onVisible: (index: number) => void;
+  chapterSlug: string;
+  totalImages: number;
+  onVisible: (chapterSlug: string, index: number) => void;
 }) {
   const [src, setSrc] = useState(image.src);
   const [usedFallback, setUsedFallback] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const [promoCollapsed, setPromoCollapsed] = useState(false);
+  const [promoChecked, setPromoChecked] = useState(false);
   const elRef = useRef<HTMLDivElement | null>(null);
+
+  // Trang quảng cáo của nhóm dịch thường là banner ngang nằm ở 2 trang đầu
+  // hoặc trang cuối của chương — thu gọn lại, người đọc bấm để xem nếu muốn.
+  const isEdgePage = image.index < 2 || image.index === totalImages - 1;
 
   useEffect(() => {
     setSrc(image.src);
     setUsedFallback(false);
     setFailed(false);
+    setPromoCollapsed(false);
+    setPromoChecked(false);
   }, [image.src]);
 
   useEffect(() => {
@@ -92,14 +110,14 @@ function ReaderPageImage({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
-          onVisible(image.index);
+          onVisible(chapterSlug, image.index);
         }
       },
       { rootMargin: '-40% 0px -40% 0px', threshold: 0 }
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [image.index, onVisible]);
+  }, [chapterSlug, image.index, onVisible]);
 
   const handleError = () => {
     if (!usedFallback && image.fallbackSrc && image.fallbackSrc !== src) {
@@ -117,8 +135,26 @@ function ReaderPageImage({
     setSrc(`${image.src}${sep}_r=${Date.now()}`);
   };
 
+  const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    if (promoChecked || !isEdgePage) return;
+    setPromoChecked(true);
+    const img = e.currentTarget;
+    if (
+      img.naturalWidth > 0 &&
+      img.naturalHeight > 0 &&
+      img.naturalWidth / img.naturalHeight >= PROMO_ASPECT
+    ) {
+      setPromoCollapsed(true);
+    }
+  };
+
   return (
-    <div ref={elRef} className="reader-page-wrap" data-page={image.index}>
+    <div
+      ref={elRef}
+      className="reader-page-wrap"
+      data-chapter={chapterSlug}
+      data-page={image.index}
+    >
       {failed ? (
         <div className="reader-img-error">
           <p>Không tải được trang {image.index + 1}</p>
@@ -134,6 +170,18 @@ function ReaderPageImage({
             Tải lại ({retryCount})
           </button>
         </div>
+      ) : promoCollapsed ? (
+        <button
+          type="button"
+          className="promo-collapsed"
+          onClick={(e) => {
+            e.stopPropagation();
+            setPromoCollapsed(false);
+          }}
+        >
+          <Megaphone size={14} />
+          Trang quảng cáo — bấm để xem
+        </button>
       ) : (
         <img
           src={src}
@@ -141,6 +189,7 @@ function ReaderPageImage({
           loading={image.index < 3 ? 'eager' : 'lazy'}
           decoding="async"
           className="reader-page-img"
+          onLoad={handleLoad}
           onError={handleError}
         />
       )}
@@ -161,7 +210,9 @@ export function ReaderView({
   onSaveProgress,
   onDownloadChapter,
 }: ReaderViewProps) {
-  const [chapter, setChapter] = useState<LoadedChapter | null>(null);
+  // Hàng đợi chương đang đọc: chương hiện tại + các chương sau được nối sẵn
+  // để đọc liền mạch, không chuyển trang khi hết chương.
+  const [chapters, setChapters] = useState<LoadedChapter[]>([]);
   const [chaptersList, setChaptersList] = useState<ChapterItem[]>(cachedComic?.chapters || []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -171,11 +222,50 @@ export function ReaderView({
   const [currentPage, setCurrentPage] = useState(0);
   const [scrollPercent, setScrollPercent] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
+  const [activeSlug, setActiveSlug] = useState(chapterSlug);
 
+  const chaptersRef = useRef<LoadedChapter[]>([]);
+  const activeSlugRef = useRef(chapterSlug);
+  const loadingSlugsRef = useRef<Set<string>>(new Set());
+  const failedPrefetchRef = useRef<Set<string>>(new Set());
+  const sectionRefs = useRef(new Map<string, HTMLElement | null>());
+  const progressRef = useRef({
+    slug: '',
+    title: '',
+    cover: '',
+    chapterSlug,
+    chapterName: '',
+    scrollPercent: 0,
+  });
   const blobUrlsRef = useRef<string[]>([]);
   const restoredRef = useRef(false);
-  const autoNextTriggeredRef = useRef(false);
-  const latestProgressRef = useRef(0);
+  const lastScrollYRef = useRef(0);
+  const saveTimerRef = useRef<number | null>(null);
+  const prefetchAbortRef = useRef<AbortController | null>(null);
+  const pendingScrollRef = useRef<string | null>(null);
+  const prevActiveRef = useRef<string | null>(null);
+
+  if (!prefetchAbortRef.current) {
+    prefetchAbortRef.current = new AbortController();
+  }
+
+  const activeChapter =
+    chapters.find((c) => c.chapterSlug === activeSlug) ?? chapters[0] ?? null;
+  const lastChapter = chapters[chapters.length - 1] ?? null;
+  // Thẻ kết chương chỉ hiện khi đã hết truyện, hoặc khi tắt đọc liền mạch,
+  // hoặc khi nối chương sau thất bại (để người đọc vẫn bấm "Chương sau" được).
+  const showEndCard =
+    lastChapter != null &&
+    (!settings.autoNextChapter ||
+      !lastChapter.nextChapter ||
+      failedPrefetchRef.current.has(lastChapter.nextChapter));
+
+  const scrollToChapterStart = useCallback((slug: string) => {
+    const el = sectionRefs.current.get(slug);
+    if (!el) return;
+    const y = el.getBoundingClientRect().top + window.scrollY;
+    window.scrollTo({ top: y, behavior: 'smooth' });
+  }, []);
 
   const cleanupBlobs = useCallback(() => {
     for (const url of blobUrlsRef.current) {
@@ -184,6 +274,115 @@ export function ReaderView({
     blobUrlsRef.current = [];
   }, []);
 
+  const loadChapterData = useCallback(
+    async (slug: string, signal: AbortSignal): Promise<LoadedChapter | null> => {
+      if (signal.aborted) return null;
+      // 1. Ưu tiên chương đã tải offline
+      const offlineRec = await getOfflineChapter(slug);
+      if (offlineRec && offlineRec.images.length > 0) {
+        if (signal.aborted) return null;
+        const urls = offlineRec.images.map((blob) => URL.createObjectURL(blob));
+        blobUrlsRef.current.push(...urls);
+        return {
+          chapterSlug: offlineRec.chapterSlug,
+          comicSlug: offlineRec.comicSlug,
+          comicTitle: offlineRec.comicTitle,
+          comicCover: offlineRec.comicCoverUrl,
+          chapterTitle: offlineRec.chapterTitle,
+          prevChapter: offlineRec.prevChapter,
+          nextChapter: offlineRec.nextChapter,
+          images: urls.map((src, index) => ({ index, src })),
+          isOffline: true,
+          blobUrls: urls,
+        };
+      }
+
+      // 2. Tải online
+      const data = await fetchChapterContent(slug, signal);
+      if (signal.aborted) return null;
+      return {
+        chapterSlug: data.chapterSlug,
+        comicSlug: data.comicSlug,
+        comicTitle: data.comicTitle || cachedComic?.title || data.comicSlug,
+        comicCover: cachedComic?.cover || historyEntry?.cover || '',
+        chapterTitle: data.chapterTitle,
+        prevChapter: data.prevChapter,
+        nextChapter: data.nextChapter,
+        images: data.images.map((img) => ({
+          index: img.index,
+          src: proxyImageUrl(img.url),
+          fallbackSrc: img.fallbackUrl ? proxyImageUrl(img.fallbackUrl) : undefined,
+        })),
+        isOffline: false,
+        blobUrls: [],
+      };
+    },
+    [cachedComic, historyEntry]
+  );
+
+  const appendChapter = useCallback(
+    (ch: LoadedChapter) => {
+      const prev = chaptersRef.current;
+      if (prev.some((c) => c.chapterSlug === ch.chapterSlug)) return;
+      let dropSlug: string | null = null;
+      let dropHeight = 0;
+      if (prev.length >= MAX_LOADED_CHAPTERS) {
+        dropSlug = prev[0].chapterSlug;
+        const el = sectionRefs.current.get(dropSlug);
+        if (el) dropHeight = el.getBoundingClientRect().height;
+      }
+      const next = dropSlug ? [...prev.slice(1), ch] : [...prev, ch];
+      if (dropSlug) {
+        prev[0].blobUrls.forEach((u) => URL.revokeObjectURL(u));
+      }
+      chaptersRef.current = next;
+      setChapters(next);
+      if (dropHeight > 0) {
+        // Bỏ chương cũ phía trên thì cuộn bù đúng chiều cao của nó để
+        // vị trí đọc hiện tại không bị nhảy.
+        requestAnimationFrame(() => window.scrollBy(0, -dropHeight));
+      }
+      if (pendingScrollRef.current === ch.chapterSlug) {
+        pendingScrollRef.current = null;
+        requestAnimationFrame(() => scrollToChapterStart(ch.chapterSlug));
+      }
+    },
+    [scrollToChapterStart]
+  );
+
+  const prefetchChapter = useCallback(
+    async (slug: string) => {
+      if (!slug || loadingSlugsRef.current.has(slug)) return;
+      if (chaptersRef.current.some((c) => c.chapterSlug === slug)) return;
+      loadingSlugsRef.current.add(slug);
+      try {
+        const signal =
+          prefetchAbortRef.current?.signal ?? new AbortController().signal;
+        const ch = await loadChapterData(slug, signal);
+        if (ch) {
+          failedPrefetchRef.current.delete(slug);
+          appendChapter(ch);
+        }
+      } catch {
+        // Nối chương lỗi thì thôi — thẻ kết chương sẽ hiện nút "Chương sau".
+        failedPrefetchRef.current.add(slug);
+        setChapters((prev) => [...prev]);
+      } finally {
+        loadingSlugsRef.current.delete(slug);
+      }
+    },
+    [appendChapter, loadChapterData]
+  );
+
+  // Lưu tiến trình ngay lập tức (dùng khi thoát reader / đổi chương) để
+  // không mất vị trí đọc nếu lần lưu theo lịch 500ms chưa kịp chạy.
+  const flushProgress = useCallback(() => {
+    const p = progressRef.current;
+    if (!p.slug || !p.chapterSlug) return;
+    onSaveProgress({ ...p });
+  }, [onSaveProgress]);
+
+  // Tải chương mở đầu, đồng thời nối sẵn chương sau khi bật đọc liền mạch.
   useEffect(() => {
     const ctrl = new AbortController();
     cleanupBlobs();
@@ -191,112 +390,80 @@ export function ReaderView({
     setError('');
     setCurrentPage(0);
     setScrollPercent(0);
+    setChapters([]);
+    chaptersRef.current = [];
+    setActiveSlug(chapterSlug);
+    activeSlugRef.current = chapterSlug;
+    prevActiveRef.current = null;
     restoredRef.current = false;
-    autoNextTriggeredRef.current = false;
     window.scrollTo({ top: 0 });
 
+    let cancelled = false;
     (async () => {
       try {
-        // 1. Prefer offline IndexedDB chapter for instant & offline reading
-        const offlineRec = await getOfflineChapter(chapterSlug);
-        if (offlineRec && offlineRec.images.length > 0) {
-          if (ctrl.signal.aborted) return;
-          const urls = offlineRec.images.map((blob) => URL.createObjectURL(blob));
-          blobUrlsRef.current = urls;
-          setChapter({
-            chapterSlug: offlineRec.chapterSlug,
-            comicSlug: offlineRec.comicSlug,
-            comicTitle: offlineRec.comicTitle,
-            comicCover: offlineRec.comicCoverUrl,
-            chapterTitle: offlineRec.chapterTitle,
-            prevChapter: offlineRec.prevChapter,
-            nextChapter: offlineRec.nextChapter,
-            images: urls.map((src, index) => ({ index, src })),
-            isOffline: true,
-          });
-          setLoading(false);
-          return;
-        }
-
-        // 2. Online fetch
-        const data = await fetchChapterContent(chapterSlug, ctrl.signal);
-        if (ctrl.signal.aborted) return;
-
-        setChapter({
-          chapterSlug: data.chapterSlug,
-          comicSlug: data.comicSlug,
-          comicTitle: data.comicTitle || cachedComic?.title || data.comicSlug,
-          comicCover: cachedComic?.cover || historyEntry?.cover || '',
-          chapterTitle: data.chapterTitle,
-          prevChapter: data.prevChapter,
-          nextChapter: data.nextChapter,
-          images: data.images.map((img) => ({
-            index: img.index,
-            src: proxyImageUrl(img.url),
-            fallbackSrc: img.fallbackUrl ? proxyImageUrl(img.fallbackUrl) : undefined,
-          })),
-          isOffline: false,
-        });
+        const first = await loadChapterData(chapterSlug, ctrl.signal);
+        if (cancelled || !first) return;
+        chaptersRef.current = [first];
+        setChapters([first]);
         setLoading(false);
+        if (settings.autoNextChapter && first.nextChapter) {
+          void prefetchChapter(first.nextChapter);
+        }
       } catch (err) {
-        if (ctrl.signal.aborted) return;
+        if (ctrl.signal.aborted || cancelled) return;
         setError(err instanceof Error ? err.message : 'Không thể tải chương truyện');
         setLoading(false);
       }
     })();
 
     return () => {
+      cancelled = true;
       ctrl.abort();
+      prefetchAbortRef.current?.abort();
+      prefetchAbortRef.current = new AbortController();
       cleanupBlobs();
+      chaptersRef.current = [];
     };
+    // Chỉ chạy lại khi đổi chương mở đầu hoặc bấm Thử lại.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapterSlug, reloadKey, cleanupBlobs]);
 
-  // Ensure chapter list & comic cover are populated even if opened directly from history/URL
+  // Đảm bảo có danh sách chương + bìa truyện ngay cả khi mở thẳng từ
+  // lịch sử / URL, và khi chuyển sang truyện khác trong hàng đợi.
   useEffect(() => {
-    if (!chapter) return;
-    if (cachedComic && cachedComic.slug === chapter.comicSlug) {
+    const first = chapters[0];
+    if (!first) return;
+    if (cachedComic && cachedComic.slug === first.comicSlug) {
       setChaptersList(cachedComic.chapters);
-      if (!chapter.comicCover && cachedComic.cover) {
-        setChapter((prev) => (prev ? { ...prev, comicCover: cachedComic.cover } : prev));
-      }
       return;
     }
 
     const ctrl = new AbortController();
-    fetchComicDetail(chapter.comicSlug, ctrl.signal)
+    fetchComicDetail(first.comicSlug, ctrl.signal)
       .then((detail) => {
         if (ctrl.signal.aborted) return;
         setChaptersList(detail.chapters);
-        setChapter((prev) =>
-          prev
-            ? {
-                ...prev,
-                comicCover: prev.comicCover || detail.cover,
-                comicTitle: prev.comicTitle || detail.title,
-              }
-            : prev
-        );
       })
       .catch(async () => {
-        const offlineComic = await getOfflineComic(chapter.comicSlug);
+        const offlineComic = await getOfflineComic(first.comicSlug);
         if (offlineComic && !ctrl.signal.aborted) {
           setChaptersList(offlineComic.chapters);
         }
       });
 
     return () => ctrl.abort();
-  }, [chapter?.comicSlug, cachedComic]);
+  }, [chapters[0]?.comicSlug, cachedComic]);
 
-  // Restore scroll progress once when resuming same chapter
+  // Khôi phục vị trí đọc của chương mở đầu.
   useEffect(() => {
-    if (!chapter || restoredRef.current) return;
+    if (chapters.length === 0 || restoredRef.current) return;
+    restoredRef.current = true;
     if (
       historyEntry &&
-      historyEntry.chapterSlug === chapter.chapterSlug &&
+      historyEntry.chapterSlug === chapterSlug &&
       historyEntry.scrollPercent > 5 &&
       historyEntry.scrollPercent < 96
     ) {
-      restoredRef.current = true;
       const timer = window.setTimeout(() => {
         const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
         if (maxScroll > 200) {
@@ -305,92 +472,176 @@ export function ReaderView({
       }, 450);
       return () => window.clearTimeout(timer);
     }
-    restoredRef.current = true;
-  }, [chapter, historyEntry]);
+  }, [chapters, chapterSlug, historyEntry]);
 
-  // Save initial entry when chapter opens
+  // Đồng bộ URL (không tạo entry history mới) + lưu mục lịch sử khi đổi
+  // sang chương khác trong hàng đợi.
   useEffect(() => {
-    if (!chapter) return;
-    onSaveProgress({
-      slug: chapter.comicSlug,
-      title: chapter.comicTitle,
-      cover: chapter.comicCover,
-      chapterSlug: chapter.chapterSlug,
-      chapterName: chapter.chapterTitle,
-      scrollPercent:
-        historyEntry?.chapterSlug === chapter.chapterSlug ? historyEntry.scrollPercent : 0,
-    });
-  }, [chapter?.chapterSlug, chapter?.comicCover]);
-
-  // Track vertical scroll progress & auto-next chapter
-  useEffect(() => {
-    if (!chapter) return;
-    let saveTimer: number | null = null;
-
-    const handleScroll = () => {
-      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      const pct = Math.min(100, Math.max(0, (window.scrollY / maxScroll) * 100));
-      latestProgressRef.current = pct;
-      setScrollPercent(pct);
-
-      if (saveTimer) window.clearTimeout(saveTimer);
-      saveTimer = window.setTimeout(() => {
-        onSaveProgress({
-          slug: chapter.comicSlug,
-          title: chapter.comicTitle,
-          cover: chapter.comicCover,
-          chapterSlug: chapter.chapterSlug,
-          chapterName: chapter.chapterTitle,
-          scrollPercent: latestProgressRef.current,
-        });
-      }, 500);
-
-      if (
-        settings.autoNextChapter &&
-        chapter.nextChapter &&
-        pct >= 99.2 &&
-        maxScroll > 400 &&
-        !autoNextTriggeredRef.current
-      ) {
-        autoNextTriggeredRef.current = true;
-        onNavigateChapter(chapter.nextChapter);
-      }
+    if (!activeSlug) return;
+    window.history.replaceState(null, '', `#/read/${encodeURIComponent(activeSlug)}`);
+    activeSlugRef.current = activeSlug;
+    if (prevActiveRef.current === activeSlug) return;
+    prevActiveRef.current = activeSlug;
+    const ch = chapters.find((c) => c.chapterSlug === activeSlug);
+    if (!ch) return;
+    const stored =
+      historyEntry?.chapterSlug === activeSlug ? historyEntry.scrollPercent : 0;
+    progressRef.current = {
+      slug: ch.comicSlug,
+      title: ch.comicTitle,
+      cover: ch.comicCover,
+      chapterSlug: ch.chapterSlug,
+      chapterName: ch.chapterTitle,
+      scrollPercent: stored,
     };
+    onSaveProgress({ ...progressRef.current });
+  }, [activeSlug, chapters, historyEntry, onSaveProgress]);
 
+  // Đang đọc chương cuối trong hàng đợi thì nối tiếp chương sau.
+  useEffect(() => {
+    if (!settings.autoNextChapter || chapters.length === 0) return;
+    const last = chapters[chapters.length - 1];
+    if (activeSlug === last.chapterSlug && last.nextChapter) {
+      void prefetchChapter(last.nextChapter);
+    }
+  }, [activeSlug, chapters, settings.autoNextChapter, prefetchChapter]);
+
+  // Cuộn: lưu tiến trình theo từng chương đang đọc (không tính cả hàng đợi).
+  useEffect(() => {
+    if (chapters.length === 0) return;
+    const handleScroll = () => {
+      const slug = activeSlugRef.current;
+      const ch = chaptersRef.current.find((c) => c.chapterSlug === slug);
+      const el = sectionRefs.current.get(slug);
+      if (!ch || !el) return;
+      const y = window.scrollY;
+      const top = el.getBoundingClientRect().top + y;
+      const height = el.offsetHeight;
+      const denom = Math.max(1, height - window.innerHeight);
+      const pct = Math.min(100, Math.max(0, ((y - top) / denom) * 100));
+      setScrollPercent(pct);
+      progressRef.current = {
+        slug: ch.comicSlug,
+        title: ch.comicTitle,
+        cover: ch.comicCover,
+        chapterSlug: ch.chapterSlug,
+        chapterName: ch.chapterTitle,
+        scrollPercent: pct,
+      };
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => flushProgress(), 500);
+    };
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
       window.removeEventListener('scroll', handleScroll);
-      if (saveTimer) window.clearTimeout(saveTimer);
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
-  }, [chapter, settings.autoNextChapter, onNavigateChapter, onSaveProgress]);
+  }, [chapters.length, flushProgress]);
 
-  // Auto-hide HUD on scroll down after brief delay
-  const lastScrollY = useRef(0);
+  // HUD: cuộn xuống thì ẩn, cuộn lên thì hiện lại (chạm vào trang cũng
+  // bật/tắt được).
   useEffect(() => {
     const onScrollHide = () => {
       const y = window.scrollY;
-      if (y > lastScrollY.current + 60 && hudVisible && !drawerOpen && !quickSettingsOpen) {
-        setHudVisible(false);
+      if (!drawerOpen && !quickSettingsOpen) {
+        if (y > lastScrollYRef.current + 60 && y > 140 && hudVisible) {
+          setHudVisible(false);
+        } else if (y < lastScrollYRef.current - 40 && !hudVisible) {
+          setHudVisible(true);
+        }
       }
-      lastScrollY.current = y;
+      lastScrollYRef.current = y;
     };
     window.addEventListener('scroll', onScrollHide, { passive: true });
     return () => window.removeEventListener('scroll', onScrollHide);
   }, [hudVisible, drawerOpen, quickSettingsOpen]);
 
-  const handleVisiblePage = useCallback((idx: number) => {
-    setCurrentPage(idx);
+  // Lưu lần cuối khi thoát reader / ẩn tab / tắt trang.
+  useEffect(() => {
+    const flush = () => flushProgress();
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVis);
+      flush();
+    };
+  }, [flushProgress]);
+
+  // Đóng ngăn chương / bảng tùy chỉnh bằng phím Esc.
+  useEffect(() => {
+    if (!drawerOpen && !quickSettingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDrawerOpen(false);
+        setQuickSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawerOpen, quickSettingsOpen]);
+
+  const handleVisiblePage = useCallback((slug: string, index: number) => {
+    if (slug !== activeSlugRef.current) {
+      setActiveSlug(slug);
+      activeSlugRef.current = slug;
+    }
+    setCurrentPage(index);
   }, []);
 
   const jumpToPage = (pageIndex: number) => {
-    const el = document.querySelector(`[data-page="${pageIndex}"]`);
+    const el = document.querySelector(
+      `[data-chapter="${activeSlug}"][data-page="${pageIndex}"]`
+    );
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
-  const isDownloaded = offlineChapters.some((c) => c.chapterSlug === chapterSlug);
-  const activeDownload = downloads[chapterSlug];
+  const goToPrevChapter = () => {
+    if (!activeChapter) return;
+    const idx = chapters.findIndex((c) => c.chapterSlug === activeSlug);
+    const prev = idx > 0 ? chapters[idx - 1] : null;
+    if (prev) {
+      scrollToChapterStart(prev.chapterSlug);
+      return;
+    }
+    if (activeChapter.prevChapter) onNavigateChapter(activeChapter.prevChapter);
+  };
+
+  const goToNextChapter = () => {
+    if (!activeChapter?.nextChapter) return;
+    const idx = chapters.findIndex((c) => c.chapterSlug === activeSlug);
+    const next = chapters[idx + 1];
+    if (next) {
+      scrollToChapterStart(next.chapterSlug);
+      return;
+    }
+    if (settings.autoNextChapter) {
+      failedPrefetchRef.current.delete(activeChapter.nextChapter);
+      pendingScrollRef.current = activeChapter.nextChapter;
+      void prefetchChapter(activeChapter.nextChapter);
+    } else {
+      onNavigateChapter(activeChapter.nextChapter);
+    }
+  };
+
+  const openChapterFromDrawer = (slug: string) => {
+    setDrawerOpen(false);
+    if (chaptersRef.current.some((c) => c.chapterSlug === slug)) {
+      setActiveSlug(slug);
+      activeSlugRef.current = slug;
+      requestAnimationFrame(() => scrollToChapterStart(slug));
+    } else {
+      onNavigateChapter(slug);
+    }
+  };
+
+  const isDownloaded = offlineChapters.some((c) => c.chapterSlug === activeSlug);
+  const activeDownload = downloads[activeSlug];
 
   return (
     <div className="reader-root">
@@ -399,17 +650,19 @@ export function ReaderView({
         <button
           type="button"
           className="reader-icon-btn"
-          onClick={() => onBack(chapter?.comicSlug)}
+          onClick={() => onBack(activeChapter?.comicSlug)}
           aria-label="Quay lại"
         >
           <ArrowLeft size={21} />
         </button>
 
         <div className="reader-title-block" onClick={() => setDrawerOpen(true)}>
-          <strong className="reader-comic-title">{chapter?.comicTitle || 'Đang tải...'}</strong>
+          <strong className="reader-comic-title">
+            {activeChapter?.comicTitle || 'Đang tải...'}
+          </strong>
           <span className="reader-chap-sub">
-            {chapter?.chapterTitle || chapterSlug}
-            {chapter?.isOffline && (
+            {activeChapter?.chapterTitle || chapterSlug}
+            {activeChapter?.isOffline && (
               <span className="reader-offline-dot">
                 <WifiOff size={11} /> Offline
               </span>
@@ -418,17 +671,18 @@ export function ReaderView({
         </div>
 
         <div className="reader-top-actions">
-          {chapter && !chapter.isOffline && (
+          {activeChapter && !activeChapter.isOffline && (
             <button
               type="button"
               className="reader-icon-btn"
               disabled={isDownloaded || activeDownload?.status === 'downloading'}
               onClick={() =>
-                onDownloadChapter(chapter.chapterSlug, {
-                  slug: chapter.comicSlug,
-                  title: chapter.comicTitle,
-                  cover: chapter.comicCover,
-                  detail: cachedComic?.slug === chapter.comicSlug ? cachedComic : undefined,
+                onDownloadChapter(activeChapter.chapterSlug, {
+                  slug: activeChapter.comicSlug,
+                  title: activeChapter.comicTitle,
+                  cover: activeChapter.comicCover,
+                  detail:
+                    cachedComic?.slug === activeChapter.comicSlug ? cachedComic : undefined,
                 })
               }
               title={isDownloaded ? 'Đã tải offline' : 'Tải chương này'}
@@ -476,12 +730,12 @@ export function ReaderView({
           setHudVisible((v) => !v);
         }}
       >
-        {loading ? (
+        {loading && chapters.length === 0 ? (
           <div className="reader-state-box">
             <Loader2 size={30} className="spin" />
             <span>Đang tải trang truyện...</span>
           </div>
-        ) : error || !chapter ? (
+        ) : error && chapters.length === 0 ? (
           <div className="reader-state-box" onClick={(e) => e.stopPropagation()}>
             <p>{error || 'Không thể tải chương'}</p>
             <button
@@ -495,50 +749,63 @@ export function ReaderView({
           </div>
         ) : (
           <>
-            <div className="reader-pages">
-              {chapter.images.map((img) => (
-                <ReaderPageImage
-                  key={`${chapter.chapterSlug}-${img.index}`}
-                  image={img}
-                  onVisible={handleVisiblePage}
-                />
-              ))}
-            </div>
+            {chapters.map((ch, idx) => (
+              <section
+                key={ch.chapterSlug}
+                className="reader-chapter-section"
+                ref={(el) => {
+                  sectionRefs.current.set(ch.chapterSlug, el);
+                }}
+              >
+                {idx > 0 && (
+                  <div className="chapter-seam" aria-hidden="true">
+                    <span>{ch.chapterTitle}</span>
+                  </div>
+                )}
+                <div className="reader-pages">
+                  {ch.images.map((img) => (
+                    <ReaderPageImage
+                      key={`${ch.chapterSlug}-${img.index}`}
+                      image={img}
+                      chapterSlug={ch.chapterSlug}
+                      totalImages={ch.images.length}
+                      onVisible={handleVisiblePage}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))}
 
-            {/* End-of-chapter Seamless Navigation */}
-            <div className="reader-end-card" onClick={(e) => e.stopPropagation()}>
-              <p className="reader-end-label">Hết {chapter.chapterTitle}</p>
-              <div className="reader-end-actions">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={!chapter.prevChapter}
-                  onClick={() => chapter.prevChapter && onNavigateChapter(chapter.prevChapter)}
-                >
-                  <ChevronLeft size={18} />
-                  Chương trước
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={!chapter.nextChapter}
-                  onClick={() => chapter.nextChapter && onNavigateChapter(chapter.nextChapter)}
-                >
-                  {chapter.nextChapter ? 'Chương tiếp theo' : 'Đã là chương mới nhất'}
-                  {chapter.nextChapter && <ChevronRight size={18} />}
-                </button>
+            {/* Thẻ kết chương: chỉ hiện khi hết truyện, tắt đọc liền mạch,
+                hoặc nối chương sau thất bại */}
+            {showEndCard && lastChapter && (
+              <div className="reader-end-card" onClick={(e) => e.stopPropagation()}>
+                <p className="reader-end-label">Hết {lastChapter.chapterTitle}</p>
+                <div className="reader-end-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={!activeChapter?.prevChapter}
+                    onClick={goToPrevChapter}
+                  >
+                    <ChevronLeft size={18} />
+                    Chương trước
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={!lastChapter.nextChapter}
+                    onClick={goToNextChapter}
+                  >
+                    {lastChapter.nextChapter ? 'Chương tiếp theo' : 'Đã là chương mới nhất'}
+                    {lastChapter.nextChapter && <ChevronRight size={18} />}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </>
         )}
       </main>
-
-      {/* Subtle corner page indicator when HUD is hidden */}
-      {settings.showPageBadge && !hudVisible && chapter && chapter.images.length > 0 && (
-        <div className="floating-page-badge">
-          {currentPage + 1} / {chapter.images.length} • {Math.round(scrollPercent)}%
-        </div>
-      )}
 
       {/* Quick Reader Settings Popover */}
       {quickSettingsOpen && hudVisible && (
@@ -577,7 +844,7 @@ export function ReaderView({
             />
           </label>
           <label className="popover-toggle">
-            <span>Tự chuyển chương cuối trang</span>
+            <span>Đọc liền mạch (tự nối chương sau)</span>
             <input
               type="checkbox"
               checked={settings.autoNextChapter}
@@ -589,20 +856,27 @@ export function ReaderView({
         </div>
       )}
 
+      {/* Subtle corner page indicator when HUD is hidden */}
+      {settings.showPageBadge && !hudVisible && activeChapter && activeChapter.images.length > 0 && (
+        <div className="floating-page-badge">
+          {currentPage + 1} / {activeChapter.images.length} • {Math.round(scrollPercent)}%
+        </div>
+      )}
+
       {/* Bottom Floating HUD */}
       <footer className={`reader-hud reader-hud-bottom ${hudVisible ? 'hud-show' : 'hud-hide'}`}>
-        {chapter && chapter.images.length > 1 && (
+        {activeChapter && activeChapter.images.length > 1 && (
           <div className="reader-scrubber">
             <span className="scrubber-num">{currentPage + 1}</span>
             <input
               type="range"
               min={0}
-              max={chapter.images.length - 1}
-              value={currentPage}
+              max={activeChapter.images.length - 1}
+              value={Math.min(currentPage, activeChapter.images.length - 1)}
               onChange={(e) => jumpToPage(Number(e.target.value))}
               aria-label="Chuyển đến trang"
             />
-            <span className="scrubber-num">{chapter.images.length}</span>
+            <span className="scrubber-num">{activeChapter.images.length}</span>
           </div>
         )}
 
@@ -610,8 +884,8 @@ export function ReaderView({
           <button
             type="button"
             className="reader-nav-btn"
-            disabled={!chapter?.prevChapter}
-            onClick={() => chapter?.prevChapter && onNavigateChapter(chapter.prevChapter)}
+            disabled={!activeChapter?.prevChapter}
+            onClick={goToPrevChapter}
           >
             <ChevronLeft size={19} />
             <span>Trước</span>
@@ -638,8 +912,8 @@ export function ReaderView({
           <button
             type="button"
             className="reader-nav-btn"
-            disabled={!chapter?.nextChapter}
-            onClick={() => chapter?.nextChapter && onNavigateChapter(chapter.nextChapter)}
+            disabled={!activeChapter?.nextChapter}
+            onClick={goToNextChapter}
           >
             <ChevronRight size={19} />
             <span>Sau</span>
@@ -667,20 +941,21 @@ export function ReaderView({
                 <p className="muted-sm">Đang tải danh sách chương...</p>
               ) : (
                 chaptersList.map((ch) => {
-                  const active = ch.slug === chapterSlug;
+                  const active = ch.slug === activeSlug;
                   const offline = offlineChapters.some((o) => o.chapterSlug === ch.slug);
+                  const isRead = historyEntry?.readChapters?.includes(ch.slug) ?? false;
                   return (
                     <button
                       key={ch.slug}
                       type="button"
-                      className={`drawer-chap-row ${active ? 'drawer-chap-active' : ''}`}
-                      onClick={() => {
-                        setDrawerOpen(false);
-                        if (!active) onNavigateChapter(ch.slug);
-                      }}
+                      className={`drawer-chap-row ${active ? 'drawer-chap-active' : ''} ${
+                        isRead && !active ? 'drawer-chap-read' : ''
+                      }`}
+                      onClick={() => openChapterFromDrawer(ch.slug)}
                     >
                       <span>{ch.name}</span>
                       <span className="drawer-chap-right">
+                        {isRead && !active && <Check size={13} className="drawer-chap-check" />}
                         {offline && <WifiOff size={12} />}
                         {ch.updatedAt}
                       </span>

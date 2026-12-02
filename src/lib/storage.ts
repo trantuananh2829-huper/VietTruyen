@@ -20,7 +20,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
   readerWidth: 'full',
   showPageBadge: true,
-  autoNextChapter: false,
+  autoNextChapter: true,
 };
 
 function readJson<T>(key: string, fallback: T): T {

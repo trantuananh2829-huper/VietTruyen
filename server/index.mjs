@@ -22,6 +22,29 @@ const app = express();
 app.disable('x-powered-by');
 app.use(compression());
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Không bao giờ lộ lỗi kỹ thuật của nguồn (mã HTTP, đường dẫn nội bộ,
+// lỗi thư viện HTTP như reqwest::Error) ra cho người dùng.
+function userErrorMessage(err) {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  if (/429/.test(msg)) return 'Nguồn truyện đang quá tải, vui lòng thử lại sau giây lát.';
+  if (/403|blocked|Cloudflare|challenge/i.test(msg)) {
+    return 'Nguồn truyện đang chặn truy cập, vui lòng thử lại sau.';
+  }
+  if (/not found/i.test(msg)) return 'Không tìm thấy truyện này.';
+  if (/fetch failed|reqwest|network|timeout|ECONN|EAI_AGAIN|socket hang up|Upstream request failed/i.test(msg)) {
+    return 'Không kết nối được nguồn truyện, kiểm tra mạng rồi thử lại.';
+  }
+  return 'Không tải được dữ liệu, vui lòng thử lại.';
+}
+
+function sendUpstreamError(res, err) {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const status = /not found/i.test(raw) ? 404 : 502;
+  res.status(status).json({ error: userErrorMessage(err) });
+}
+
 function isSafeExternalImageUrl(rawUrl) {
   let parsed;
   try {
@@ -58,7 +81,7 @@ app.get('/api/genres', async (_req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
     res.json({ genres });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to load genres' });
+    sendUpstreamError(res, err);
   }
 });
 
@@ -76,7 +99,7 @@ app.get('/api/list', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
     res.json(data);
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to load list' });
+    sendUpstreamError(res, err);
   }
 });
 
@@ -88,7 +111,7 @@ app.get('/api/search', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
     res.json(data);
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Search failed' });
+    sendUpstreamError(res, err);
   }
 });
 
@@ -99,7 +122,7 @@ app.get('/api/suggest', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120');
     res.json({ items });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Suggest failed' });
+    sendUpstreamError(res, err);
   }
 });
 
@@ -109,8 +132,7 @@ app.get('/api/comic/:slug', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
     res.json(data);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Comic load failed';
-    res.status(msg.includes('not found') ? 404 : 502).json({ error: msg });
+    sendUpstreamError(res, err);
   }
 });
 
@@ -120,8 +142,7 @@ app.get('/api/chapter/:chapterSlug', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=1800, stale-while-revalidate=86400');
     res.json(data);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Chapter load failed';
-    res.status(msg.includes('not found') ? 404 : 502).json({ error: msg });
+    sendUpstreamError(res, err);
   }
 });
 
@@ -133,16 +154,31 @@ app.get('/api/image', async (req, res) => {
   }
 
   try {
-    const upstream = await fetch(safeUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-        Referer: `${BASE_URL}/`,
-      },
-      signal: AbortSignal.timeout(20000),
-    });
+    // Ảnh nguồn hay chập chờn: thử lại 1 lần khi gặp 429/5xx/lỗi mạng
+    // (không thử lại với 404 — ảnh đã chết thật).
+    let upstream = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const candidate = await fetch(safeUrl, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+            Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+            Referer: `${BASE_URL}/`,
+          },
+          signal: AbortSignal.timeout(20000),
+        });
+        upstream = candidate;
+        if (candidate.ok || candidate.status === 404) break;
+      } catch {
+        upstream = null;
+      }
+      if (attempt === 0) await sleep(300);
+    }
 
+    if (!upstream) {
+      return res.status(502).end();
+    }
     if (!upstream.ok) {
       return res.status(upstream.status).end();
     }

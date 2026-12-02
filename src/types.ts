@@ -20,6 +20,8 @@ export interface ComicListResponse {
   page: number;
   totalPages: number;
   hasNext: boolean;
+  /** true khi dữ liệu lấy từ cache cũ vì nguồn đang lỗi */
+  stale?: boolean;
 }
 
 export interface SuggestItem {

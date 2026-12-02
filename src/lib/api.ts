@@ -17,7 +17,14 @@ export function proxyImageUrl(url?: string): string {
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, { signal });
   if (!res.ok) {
-    let msg = `Lỗi máy chủ (${res.status})`;
+    // Server đã map lỗi sang tiếng Việt; chỉ dùng câu dự phòng khi
+    // body lỗi không đọc được (tránh lộ mã lỗi kỹ thuật ra UI).
+    let msg =
+      res.status === 404
+        ? 'Không tìm thấy.'
+        : res.status >= 500
+          ? 'Nguồn truyện đang quá tải, thử lại sau giây lát.'
+          : `Lỗi máy chủ (${res.status})`;
     try {
       const body = await res.json();
       if (body?.error) msg = body.error;

@@ -169,8 +169,8 @@ export function SettingsView({
 
           <label className="setting-row toggle-row">
             <div>
-              <strong>Tự động chuyển chương tiếp theo</strong>
-              <p className="muted-sm">Tự mở chương mới khi cuộn chạm cuối chương hiện tại</p>
+              <strong>Đọc liền mạch</strong>
+              <p className="muted-sm">Hết chương này sẽ tự nối chương sau vào cùng một trang</p>
             </div>
             <input
               type="checkbox"

@@ -22,6 +22,7 @@ interface ExploreViewProps {
   onSelectGenre: (genre: Genre) => void;
   latestHistory: HistoryEntry | null;
   offlineCounts: Record<string, number>;
+  isOnline: boolean;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onOpenComic: (slug: string) => void;
@@ -46,6 +47,7 @@ export function ExploreView({
   onSelectGenre,
   latestHistory,
   offlineCounts,
+  isOnline,
   theme,
   onToggleTheme,
   onOpenComic,
@@ -61,6 +63,7 @@ export function ExploreView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const [staleData, setStaleData] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   const hasFilter =
@@ -87,14 +90,26 @@ export function ExploreView({
     setLoading(true);
     setError('');
 
+    // Thể loại + bộ lọc kết hợp được: thể loại chuyển thành category id
+    // để gọi chung qua tìm kiếm nâng cao, thay vì lặng lẽ xóa bộ lọc.
+    const genreId = selectedGenre?.id || '';
+    const effectiveCategories = genreId
+      ? [genreId, ...filter.categories.filter((c) => c !== genreId)]
+      : filter.categories;
+    const hasAdvanced =
+      effectiveCategories.length > 0 ||
+      filter.status !== '' ||
+      filter.sort !== '' ||
+      filter.country !== '';
+
     fetchComicList(
       {
-        tab: !selectedGenre && !hasFilter ? activeTab : undefined,
-        genre: !hasFilter && selectedGenre ? selectedGenre.slug : undefined,
-        categories: hasFilter ? filter.categories : undefined,
-        status: hasFilter ? filter.status : undefined,
-        sort: hasFilter ? filter.sort : undefined,
-        country: hasFilter ? filter.country : undefined,
+        tab: !selectedGenre && !hasAdvanced ? activeTab : undefined,
+        genre: selectedGenre && !hasAdvanced ? selectedGenre.slug : undefined,
+        categories: hasAdvanced ? effectiveCategories : undefined,
+        status: hasAdvanced ? filter.status : undefined,
+        sort: hasAdvanced ? filter.sort : undefined,
+        country: hasAdvanced ? filter.country : undefined,
         page,
       },
       ctrl.signal
@@ -104,6 +119,7 @@ export function ExploreView({
         setItems(res.items);
         setTotalPages(res.totalPages);
         setHasNext(res.hasNext);
+        setStaleData(Boolean(res.stale));
         setLoading(false);
       })
       .catch((err) => {
@@ -113,10 +129,9 @@ export function ExploreView({
       });
 
     return () => ctrl.abort();
-  }, [activeTab, selectedGenre?.slug, filter, hasFilter, page, reloadKey]);
+  }, [activeTab, selectedGenre?.slug, selectedGenre?.id, filter, page, reloadKey]);
 
   const handleApplyFilter = (next: FilterState) => {
-    if (selectedGenre) onClearGenre();
     setFilter(next);
   };
 
@@ -214,9 +229,14 @@ export function ExploreView({
                 type="button"
                 className={`genre-mini ${selectedGenre?.slug === g.slug ? 'genre-mini-active' : ''}`}
                 onClick={() => {
-                  if (hasFilter) setFilter(EMPTY_FILTER);
+                  // Không xóa bộ lọc khi chọn thể loại: thể loại sẽ kết hợp
+                  // với bộ lọc đang có. Thể loại không có id số thì không
+                  // kết hợp được nên về trang thể loại như cũ.
                   if (selectedGenre?.slug === g.slug) {
                     onClearGenre();
+                  } else if (!g.id && hasFilter) {
+                    setFilter(EMPTY_FILTER);
+                    onSelectGenre(g);
                   } else {
                     onSelectGenre(g);
                   }
@@ -231,9 +251,12 @@ export function ExploreView({
         {(selectedGenre || hasFilter) && (
           <div className="active-filter-bar">
             <span>
-              {selectedGenre
-                ? `Thể loại: ${selectedGenre.name}`
-                : `Đang lọc (${filterCount} tiêu chí)`}
+              {[
+                selectedGenre ? `Thể loại: ${selectedGenre.name}` : '',
+                hasFilter ? `Đang lọc (${filterCount} tiêu chí)` : '',
+              ]
+                .filter(Boolean)
+                .join(' • ')}
             </span>
             <button
               type="button"
@@ -249,11 +272,17 @@ export function ExploreView({
           </div>
         )}
 
+        {staleData && !loading && items.length > 0 && (
+          <div className="stale-note">Đang hiển thị dữ liệu đã lưu — nguồn truyện đang bận.</div>
+        )}
+
         {error ? (
           <div className="empty-box">
             <p>{error}</p>
             <p className="muted-sm">
-              Nếu bạn đang mất mạng, hãy vào mục Thư viện → Đã tải để đọc truyện offline.
+              {isOnline
+                ? 'Nguồn truyện đang bận — bấm Thử lại để tải lại danh sách.'
+                : 'Bạn đang ngoại tuyến — vào mục Thư viện → Đã tải để đọc truyện offline.'}
             </p>
             <button
               type="button"

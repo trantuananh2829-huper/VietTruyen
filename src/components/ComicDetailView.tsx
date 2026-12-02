@@ -285,7 +285,12 @@ export function ComicDetailView({
 
             <section className="chapter-section">
               <div className="chapter-toolbar">
-                <h3>Danh sách chương ({comic.chapters.length})</h3>
+                <h3>
+                  Danh sách chương ({comic.chapters.length})
+                  {readSet.size > 0 && (
+                    <span className="muted-sm"> • Đã đọc {readSet.size}</span>
+                  )}
+                </h3>
                 <div className="chapter-toolbar-actions">
                   {!offlineMode && (
                     <button
@@ -393,6 +398,11 @@ export function ComicDetailView({
                         <div className="chapter-name-line">
                           <span className="chapter-name">{ch.name}</span>
                           {isCurrent && <span className="tag-reading">Đang đọc</span>}
+                          {isRead && !isCurrent && (
+                            <span className="tag-read">
+                              <Check size={11} /> Đã đọc
+                            </span>
+                          )}
                           {isOffline && (
                             <span className="tag-offline">
                               <WifiOff size={10} /> Offline

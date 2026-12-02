@@ -351,6 +351,7 @@ export default function App() {
           onSelectGenre={setSelectedGenre}
           latestHistory={history[0] || null}
           offlineCounts={offlineCounts}
+          isOnline={isOnline}
           theme={settings.theme}
           onToggleTheme={() =>
             setSettings((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' }))

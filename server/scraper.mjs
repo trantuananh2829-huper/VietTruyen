@@ -27,23 +27,71 @@ function getReaderProxyUrl(url) {
   return `https://r.jina.ai/http://${parsed.host}${parsed.pathname}${parsed.search}`;
 }
 
-async function upstreamFetch(url, options = {}) {
-  let res = await client.fetch(url, options);
-  if (res.status === 403 && BROWSER_PROFILES.length > 1) {
-    activeProfile = (activeProfile + 1) % BROWSER_PROFILES.length;
-    client = createClient(BROWSER_PROFILES[activeProfile]);
-    res = await client.fetch(url, options);
-  }
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // Vercel's shared IPs can be blocked by the upstream Cloudflare layer.
-  if (res.status === 403 && (!options.method || options.method === 'GET')) {
-    return fetch(getReaderProxyUrl(url), {
+function rotateProfile() {
+  activeProfile = (activeProfile + 1) % BROWSER_PROFILES.length;
+  client = createClient(BROWSER_PROFILES[activeProfile]);
+}
+
+// Jina reader đôi khi trả về markdown thay vì HTML (vd: trang tìm kiếm
+// trả "Markdown Content: undefined"). Chỉ chấp nhận nội dung HTML thật.
+function isUsableHtml(text) {
+  if (!text || text.length < 2000) return false;
+  if (!text.includes('<html')) return false;
+  if (text.includes('Markdown Content:\nundefined')) return false;
+  return true;
+}
+
+async function fetchViaReaderProxy(url) {
+  try {
+    const res = await fetch(getReaderProxyUrl(url), {
       headers: { Accept: 'text/html', 'X-Respond-With': 'html' },
       signal: AbortSignal.timeout(20000),
     });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (!isUsableHtml(text)) return null;
+    return new Response(text, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function upstreamFetch(url, options = {}) {
+  const isGet = !options.method || options.method === 'GET';
+  const maxAttempts = 3;
+  let lastRes = null;
+  let lastErr = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) await sleep(500 * attempt);
+    try {
+      const res = await client.fetch(url, options);
+      // 429/403/5xx: nguồn đang chặn hoặc quá tải -> thử lại, đổi profile
+      if (res.status === 429 || res.status === 403 || res.status >= 500) {
+        lastRes = res;
+        rotateProfile();
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      rotateProfile();
+    }
   }
 
-  return res;
+  // Vercel dùng IP chia sẻ nên hay bị Cloudflare chặn: thử qua reader proxy.
+  if (isGet) {
+    const viaProxy = await fetchViaReaderProxy(url);
+    if (viaProxy) return viaProxy;
+  }
+
+  if (lastRes) return lastRes;
+  throw lastErr || new Error('Upstream request failed');
 }
 
 const cache = new Map();
@@ -66,6 +114,24 @@ function setCached(key, value, ttlMs) {
     if (oldestKey) cache.delete(oldestKey);
   }
   cache.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
+function getStale(key) {
+  const entry = cache.get(key);
+  return entry ? entry.value : null;
+}
+
+// Nguồn lỗi mà đã có dữ liệu cũ trong cache thì trả dữ liệu cũ (kèm cờ
+// stale) thay vì báo lỗi — trang vẫn đọc được khi nguồn chập chờn.
+async function withStaleCache(key, fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    const stale = getStale(key);
+    if (stale == null) throw err;
+    if (Array.isArray(stale)) return stale;
+    return { ...stale, stale: true };
+  }
 }
 
 function readSetCookies(headers) {
@@ -104,6 +170,11 @@ async function fetchHtml(path, { useCookie = false } = {}) {
     throw new Error(`Upstream error ${res.status} for ${path}`);
   }
   const text = await res.text();
+  // Trang challenge của Cloudflare đôi khi trả 200: không được parse nó
+  // thành "0 kết quả" mà phải báo lỗi để còn thử lại.
+  if (text.includes('challenge-error-text') || text.includes('<title>Just a moment')) {
+    throw new Error('Upstream blocked');
+  }
   // Retry once with refreshed cookie if search returns empty body
   if (useCookie && text.length === 0) {
     const freshCookie = await ensureSessionCookie(true);
@@ -185,6 +256,52 @@ function parseComicCards($) {
   return items;
 }
 
+// Trang tìm kiếm KHÔNG dùng .list_grid > li mà dùng khối div: mỗi kết quả
+// gồm link ảnh bìa (a > img), h3 > a tiêu đề, rồi link chương mới nhất.
+// Parse theo mẫu href để không phụ thuộc class của container.
+function parseSearchCards($) {
+  const seen = new Set();
+  const items = [];
+
+  $('h3 a[href*="/truyen-tranh/"]').each((_, el) => {
+    const $a = $(el);
+    const href = $a.attr('href') || '';
+    if (href.includes('-chap-')) return;
+    const slug = extractComicSlug(href);
+    if (!slug || seen.has(slug)) return;
+    seen.add(slug);
+
+    const title = $a.text().trim() || slug;
+    // Leo lên tổ tiên gần nhất chứa ảnh bìa để lấy khối của kết quả này
+    let $item = $a.closest('div');
+    for (let i = 0; i < 4 && $item.length && $item.find('img').length === 0; i++) {
+      $item = $item.parent();
+    }
+    const $img = $item.find('img').first();
+    const cover = $img.length ? pickImgUrl($img) : '';
+    const fallbackCover = $img.attr('data-fb') || '';
+    const $chap = $item.find('a[href*="-chap-"]').first();
+    const latestChapter = $chap.text().trim();
+    const latestChapterSlug = extractComicSlug($chap.attr('href'));
+    const itemText = $item.text();
+    const timeAgo = itemText.match(/(\d+\s*(Phút|Giờ|Ngày|Tháng|Năm)\s*Trước)/)?.[0] || '';
+    const isHot = /Hot/.test(itemText);
+
+    items.push({
+      slug,
+      title,
+      cover,
+      fallbackCover,
+      timeAgo,
+      isHot,
+      latestChapter,
+      latestChapterSlug,
+    });
+  });
+
+  return items;
+}
+
 function parsePagination($, currentPage) {
   let maxPage = currentPage;
   let hasNext = false;
@@ -211,32 +328,36 @@ export async function getGenres() {
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
-  const html = await fetchHtml('/tim-kiem-nang-cao');
-  const $ = cheerio.load(html);
-  const genres = [];
-  const seen = new Set();
+  const genres = await withStaleCache(cacheKey, async () => {
+    const html = await fetchHtml('/tim-kiem-nang-cao');
+    const $ = cheerio.load(html);
+    const list = [];
+    const seen = new Set();
 
-  // From advanced search checkboxes (has numeric IDs)
-  const idByName = new Map();
-  $('.genre-item').each((_, el) => {
-    const $el = $(el);
-    const id = $el.find('[data-id]').attr('data-id');
-    const name = $el.text().trim();
-    if (id && name) idByName.set(name.toLowerCase(), id);
+    // From advanced search checkboxes (has numeric IDs)
+    const idByName = new Map();
+    $('.genre-item').each((_, el) => {
+      const $el = $(el);
+      const id = $el.find('[data-id]').attr('data-id');
+      const name = $el.text().trim();
+      if (id && name) idByName.set(name.toLowerCase(), id);
+    });
+
+    // From menu genre links (has slugs + names)
+    $('a[href*="/the-loai/"]').each((_, el) => {
+      const slug = extractGenreSlug($(el).attr('href'));
+      const name = $(el).text().trim();
+      if (!slug || !name || seen.has(slug)) return;
+      seen.add(slug);
+      const idMatch = slug.match(/-(\d+)$/);
+      const id = idMatch ? idMatch[1] : idByName.get(name.toLowerCase()) || '';
+      list.push({ id, slug, name });
+    });
+
+    list.sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+    return list;
   });
 
-  // From menu genre links (has slugs + names)
-  $('a[href*="/the-loai/"]').each((_, el) => {
-    const slug = extractGenreSlug($(el).attr('href'));
-    const name = $(el).text().trim();
-    if (!slug || !name || seen.has(slug)) return;
-    seen.add(slug);
-    const idMatch = slug.match(/-(\d+)$/);
-    const id = idMatch ? idMatch[1] : idByName.get(name.toLowerCase()) || '';
-    genres.push({ id, slug, name });
-  });
-
-  genres.sort((a, b) => a.name.localeCompare(b.name, 'vi'));
   setCached(cacheKey, genres, 6 * 60 * 60 * 1000);
   return genres;
 }
@@ -287,13 +408,15 @@ export async function getComicList({
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
-  const html = await fetchHtml(targetPath);
-  const $ = cheerio.load(html);
-  const items = parseComicCards($);
-  const pagination = parsePagination($, safePage);
+  const result = await withStaleCache(cacheKey, async () => {
+    const html = await fetchHtml(targetPath);
+    const $ = cheerio.load(html);
+    const items = parseComicCards($);
+    const pagination = parsePagination($, safePage);
+    return { items, ...pagination };
+  });
 
-  const result = { items, ...pagination };
-  setCached(cacheKey, result, 2 * 60 * 1000);
+  if (!result.stale) setCached(cacheKey, result, 2 * 60 * 1000);
   return result;
 }
 
@@ -308,28 +431,33 @@ export async function searchComics(query, page = 1) {
 
   const pageSegment = safePage > 1 ? `/trang-${safePage}` : '';
   const targetPath = `/tim-kiem${pageSegment}?q=${encodeURIComponent(q)}`;
-  const html = await fetchHtml(targetPath, { useCookie: true });
-  const $ = cheerio.load(html);
-  let items = parseComicCards($);
-  const pagination = parsePagination($, safePage);
+  const result = await withStaleCache(cacheKey, async () => {
+    const html = await fetchHtml(targetPath, { useCookie: true });
+    const $ = cheerio.load(html);
+    let items = parseComicCards($);
+    // Trang tìm kiếm dùng khối div, không dùng .list_grid
+    if (items.length === 0) items = parseSearchCards($);
+    const pagination = parsePagination($, safePage);
 
-  // Fallback to live search endpoint if full search returned empty on page 1
-  if (items.length === 0 && safePage === 1) {
-    const suggestions = await suggestComics(q);
-    items = suggestions.map((s) => ({
-      slug: s.slug,
-      title: s.title,
-      cover: s.cover,
-      fallbackCover: s.fallbackCover || '',
-      timeAgo: '',
-      isHot: false,
-      latestChapter: s.latestChapter,
-      latestChapterSlug: '',
-    }));
-  }
+    // Fallback to live search endpoint if full search returned empty on page 1
+    if (items.length === 0 && safePage === 1) {
+      const suggestions = await suggestComics(q);
+      items = suggestions.map((s) => ({
+        slug: s.slug,
+        title: s.title,
+        cover: s.cover,
+        fallbackCover: s.fallbackCover || '',
+        timeAgo: '',
+        isHot: false,
+        latestChapter: s.latestChapter,
+        latestChapterSlug: '',
+      }));
+    }
 
-  const result = { items, ...pagination };
-  setCached(cacheKey, result, 2 * 60 * 1000);
+    return { items, ...pagination };
+  });
+
+  if (!result.stale) setCached(cacheKey, result, 2 * 60 * 1000);
   return result;
 }
 
@@ -392,11 +520,12 @@ export async function getComicDetail(rawSlug) {
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
-  const html = await fetchHtml(`/truyen-tranh/${slug}`);
-  const $ = cheerio.load(html);
+  const result = await withStaleCache(cacheKey, async () => {
+    const html = await fetchHtml(`/truyen-tranh/${slug}`);
+    const $ = cheerio.load(html);
 
-  const title = $('.book_other h1, h1[itemprop="name"]').first().text().trim();
-  if (!title) throw new Error('Comic not found');
+    const title = $('.book_other h1, h1[itemprop="name"]').first().text().trim();
+    if (!title) throw new Error('Comic not found');
 
   const $avatar = $('.book_info .book_avatar img').first();
   const cover = pickImgUrl($avatar);
@@ -454,7 +583,7 @@ export async function getComicDetail(rawSlug) {
     });
   });
 
-  const result = {
+  return {
     slug,
     title,
     altNames,
@@ -469,8 +598,9 @@ export async function getComicDetail(rawSlug) {
     description,
     chapters,
   };
+  });
 
-  setCached(cacheKey, result, 3 * 60 * 1000);
+  if (!result.stale) setCached(cacheKey, result, 3 * 60 * 1000);
   return result;
 }
 
@@ -482,8 +612,9 @@ export async function getChapterDetail(rawChapterSlug) {
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
-  const html = await fetchHtml(`/truyen-tranh/${chapterSlug}`);
-  const $ = cheerio.load(html);
+  const result = await withStaleCache(cacheKey, async () => {
+    const html = await fetchHtml(`/truyen-tranh/${chapterSlug}`);
+    const $ = cheerio.load(html);
 
   const $titleLink = $('h1.detail-title a').first();
   const comicSlug =
@@ -528,7 +659,7 @@ export async function getChapterDetail(rawChapterSlug) {
     throw new Error('Chapter images not found');
   }
 
-  const result = {
+  return {
     chapterSlug,
     comicSlug,
     comicTitle,
@@ -538,7 +669,11 @@ export async function getChapterDetail(rawChapterSlug) {
     nextChapter,
     images,
   };
+  });
 
-  setCached(cacheKey, result, 5 * 60 * 1000);
+  if (!result.stale) setCached(cacheKey, result, 5 * 60 * 1000);
   return result;
 }
+
+// Export cho test nội bộ (không dùng trong API)
+export { parseComicCards, parseSearchCards };

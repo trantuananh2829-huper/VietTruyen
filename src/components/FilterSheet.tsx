@@ -40,6 +40,16 @@ export function FilterSheet({ open, genres, value, onApply, onClose }: FilterShe
     if (open) setDraft(value);
   }, [open, value]);
 
+  // Đóng sheet bằng phím Esc (và nút Back trên desktop)
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const toggleCategory = (id: string) => {

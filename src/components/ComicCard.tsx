@@ -18,6 +18,13 @@ export function ComicCard({ comic, badgeText, offlineCount, onSelect }: ComicCar
     ? proxyImageUrl(comic.fallbackCover)
     : proxyImageUrl(comic.cover);
 
+  // Nguồn đôi khi trả "Chapter 0" cho truyện chưa có chương thật: ẩn nhãn
+  // này thay vì hiển thị gây khó hiểu.
+  const latestLabel =
+    comic.latestChapter && !/^chapter\s*0\s*$/i.test(comic.latestChapter.trim())
+      ? comic.latestChapter
+      : '';
+
   return (
     <button
       type="button"
@@ -61,8 +68,8 @@ export function ComicCard({ comic, badgeText, offlineCount, onSelect }: ComicCar
           ) : null}
         </div>
 
-        {(badgeText || comic.latestChapter) && (
-          <div className="comic-badge-bottom">{badgeText || comic.latestChapter}</div>
+        {(badgeText || latestLabel) && (
+          <div className="comic-badge-bottom">{badgeText || latestLabel}</div>
         )}
       </div>
       <div className="comic-title">{comic.title}</div>
