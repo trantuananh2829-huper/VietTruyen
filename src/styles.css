@@ -277,12 +277,24 @@ img {
 }
 
 /* Horizontal Scroll Strips */
+/* Mẫu 2 đã duyệt 02/12/2026 — hết cắt nửa chữ/hộp: padding cuối + snap về
+   đầu item + fade mờ mép phải báo còn nội dung để vuốt */
 .h-scroll {
   display: flex;
   gap: 7px;
   overflow-x: auto;
   scrollbar-width: none;
   padding-bottom: 4px;
+  padding-right: 16px;
+  scroll-padding-right: 16px;
+  scroll-snap-type: x proximity;
+  -webkit-mask-image: linear-gradient(to right, #000 90%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 90%, transparent 100%);
+}
+
+.h-scroll > * {
+  flex-shrink: 0;
+  scroll-snap-align: start;
 }
 
 .h-scroll::-webkit-scrollbar {
@@ -2063,7 +2075,7 @@ body {
 }
 
 .screen-content {
-  padding: 14px 16px 0;
+  padding: 10px 12px 0;
 }
 
 /* Top bar: giấy đặc + vạch mực dưới, không kính mờ */
@@ -2144,7 +2156,7 @@ body {
 
 /* Thẻ đọc dở */
 .resume-banner {
-  margin: 16px 2px 4px;
+  margin: 8px 2px 2px;
   position: relative;
 }
 
@@ -2233,7 +2245,7 @@ body {
   align-items: center;
   gap: 4px;
   text-align: right;
-  padding: 8px 26px 0;
+  padding: 2px 26px 0;
   color: var(--red);
   font-size: 17px;
   transform: rotate(-2.5deg);
@@ -2242,7 +2254,13 @@ body {
 /* Tab chữ + gạch chân nguệch ngoạc */
 .tabs-strip {
   gap: 18px;
-  margin-top: 6px;
+  margin-top: 4px;
+  margin-bottom: 4px;
+}
+
+/* Mẫu 2: thể loại gọn lại như tab */
+.genre-strip {
+  margin-bottom: 6px;
 }
 
 .tab-pill {
@@ -2308,8 +2326,8 @@ body {
 
 /* Lưới truyện: bìa bo lệch + nghiêng + so le + băng dính */
 .comic-grid {
-  gap: 18px 14px;
-  margin-top: 6px;
+  gap: 14px 12px;
+  margin-top: 4px;
 }
 
 .comic-card {
@@ -2619,12 +2637,15 @@ body {
 }
 
 /* Tiêu đề trang chủ: banner ảnh VIỆT TRUYỆN texture manga trắng đen (đã duyệt 02/12/2026)
-   Masthead cuộn theo trang (không sticky — banner cao ~150px, giữ sticky sẽ che mất nội dung) */
+   Masthead cuộn theo trang (không sticky — banner cao ~150px, giữ sticky sẽ che mất nội dung)
+   Mẫu 2 đã duyệt 02/12/2026 — banner thu còn 88px: nén dọc (object-fit: fill)
+   thay vì crop giữa, chữ vẫn đọc được; gap header 10px còn 6px */
 .home-top-bar {
   position: static;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: 6px;
+  padding-bottom: 6px;
 }
 
 .brand-banner {
@@ -2633,7 +2654,8 @@ body {
   max-width: 620px;
   margin-left: auto;
   margin-right: auto;
-  height: auto;
+  height: 88px;
+  object-fit: fill;
   border: 2.5px solid var(--ink);
   border-radius: 18px 26px 15px 23px / 23px 15px 26px 18px;
   transform: rotate(-0.8deg);
