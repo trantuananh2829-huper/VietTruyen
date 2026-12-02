@@ -41,8 +41,25 @@ function writeJson<T>(key: string, value: T): void {
   }
 }
 
+const THEME_MIGRATION_KEY = 'vt_theme_migrated_paper_v1';
+
 export function loadSettings(): AppSettings {
-  return { ...DEFAULT_SETTINGS, ...readJson<Partial<AppSettings>>(KEYS.settings, {}) };
+  const settings = { ...DEFAULT_SETTINGS, ...readJson<Partial<AppSettings>>(KEYS.settings, {}) };
+  // Chuyển 1 lần duy nhất sang giấy sáng cho máy đã lưu chế độ tối cũ
+  // (tối trước đây chỉ là mặc định, không phải lựa chọn của người dùng).
+  // Ai đã chủ động chọn tối sau đó thì không bị chuyển lại nữa.
+  if (settings.theme === 'dark') {
+    try {
+      if (!localStorage.getItem(THEME_MIGRATION_KEY)) {
+        localStorage.setItem(THEME_MIGRATION_KEY, '1');
+        settings.theme = 'light';
+        writeJson(KEYS.settings, settings);
+      }
+    } catch {
+      // bỏ qua nếu không ghi được storage
+    }
+  }
+  return settings;
 }
 
 export function saveSettings(settings: AppSettings): void {
