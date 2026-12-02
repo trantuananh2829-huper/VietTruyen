@@ -10,6 +10,7 @@ import {
   getComicList,
   searchComics,
   suggestComics,
+  probeSearchPaths,
   getComicDetail,
   getChapterDetail,
 } from './scraper.mjs';
@@ -121,6 +122,18 @@ app.get('/api/suggest', async (req, res) => {
     const items = await suggestComics(q);
     res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120');
     res.json({ items });
+  } catch (err) {
+    sendUpstreamError(res, err);
+  }
+});
+
+// TẠM THỜI — chẩn đoán tìm kiếm bị chặn ở bước nào trên IP Vercel.
+// Chỉ trả mã trạng thái/độ dài, không lộ nội dung hay cookie. Xóa sau
+// khi chẩn đoán xong.
+app.get('/api/debug-search', async (req, res) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q : 'one piece';
+    res.json(await probeSearchPaths(q));
   } catch (err) {
     sendUpstreamError(res, err);
   }

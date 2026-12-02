@@ -186,6 +186,70 @@ async function fetchHtml(path, { useCookie = false } = {}) {
   return text;
 }
 
+// Lấy 1 trang tìm kiếm bằng 1 request duy nhất, không cookie, không
+// retry — để thử đường nhanh trước khi dùng đường có cookie (chậm hơn
+// và phụ thuộc bước lấy cookie ở /doc-truyen).
+async function fetchSearchPageOnce(path) {
+  const res = await client.fetch(`${BASE_URL}${path}`, { headers: DEFAULT_HEADERS });
+  if (!res.ok) throw new Error(`Upstream error ${res.status} for ${path}`);
+  const text = await res.text();
+  if (text.includes('challenge-error-text') || text.includes('<title>Just a moment')) {
+    throw new Error('Upstream blocked');
+  }
+  return text;
+}
+
+// Chẩn đoán tạm thời: thử từng bước của đường tìm kiếm bằng 1 request
+// duy nhất và chỉ trả về mã trạng thái + độ dài + cờ challenge (không
+// trả nội dung, không trả cookie). Dùng để biết chính xác bước nào bị
+// Cloudflare chặn trên IP của Vercel.
+export async function probeSearchPaths(query) {
+  const q = String(query || 'one piece').trim();
+  const probe = async (label, fn) => {
+    try {
+      const r = await fn();
+      return { label, ...r };
+    } catch (err) {
+      return { label, error: String(err).slice(0, 80) };
+    }
+  };
+  const readProbe = async (res) => {
+    const text = await res.text();
+    return {
+      status: res.status,
+      bodyLength: text.length,
+      isChallenge: text.includes('challenge-error-text') || text.includes('<title>Just a moment'),
+    };
+  };
+  const cookieRes = await probe('cookieFetch /doc-truyen', async () => {
+    const res = await client.fetch(`${BASE_URL}/doc-truyen`, { headers: DEFAULT_HEADERS });
+    const out = await readProbe(res);
+    out.hasSetCookie = !!res.headers.get('set-cookie');
+    return out;
+  });
+  const noCookie = await probe('search no-cookie /tim-kiem', async () => {
+    const res = await client.fetch(`${BASE_URL}/tim-kiem?q=${encodeURIComponent(q)}`, { headers: DEFAULT_HEADERS });
+    return readProbe(res);
+  });
+  const withCookie = await probe('search with-cookie /tim-kiem', async () => {
+    const c = await ensureSessionCookie();
+    const res = await client.fetch(`${BASE_URL}/tim-kiem?q=${encodeURIComponent(q)}`, {
+      headers: { ...DEFAULT_HEADERS, ...(c ? { Cookie: c } : {}) },
+    });
+    return readProbe(res);
+  });
+  const suggest = await probe('suggest POST /frontend/search/search', async () => {
+    const body = new URLSearchParams({ search: q, type: '0' }).toString();
+    const res = await client.fetch(`${BASE_URL}/frontend/search/search`, {
+      method: 'POST',
+      headers: { ...DEFAULT_HEADERS, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      body,
+    });
+    return readProbe(res);
+  });
+  return { query: q, probes: [cookieRes, noCookie, withCookie, suggest] };
+}
+
 function normalizeHref(href) {
   if (!href) return '';
   return href.replace(/^https?:\/\/[^/]+/i, '');
@@ -432,7 +496,16 @@ export async function searchComics(query, page = 1) {
   const pageSegment = safePage > 1 ? `/trang-${safePage}` : '';
   const targetPath = `/tim-kiem${pageSegment}?q=${encodeURIComponent(q)}`;
   const result = await withStaleCache(cacheKey, async () => {
-    const html = await fetchHtml(targetPath, { useCookie: true });
+    // Thử KHÔNG cookie trước (1 lần duy nhất, fail nhanh): trang danh
+    // sách/truyện đọc được không cần cookie, còn bước lấy cookie ở
+    // /doc-truyen hay lỗi trên IP chia sẻ của Vercel và kéo cả tìm kiếm
+    // chết theo. Chỉ khi không-cookie lỗi mới dùng đường cũ (có cookie).
+    let html;
+    try {
+      html = await fetchSearchPageOnce(targetPath);
+    } catch {
+      html = await fetchHtml(targetPath, { useCookie: true });
+    }
     const $ = cheerio.load(html);
     let items = parseComicCards($);
     // Trang tìm kiếm dùng khối div, không dùng .list_grid
