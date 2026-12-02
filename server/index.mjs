@@ -96,7 +96,7 @@ app.get('/api/list', async (req, res) => {
       country: typeof req.query.country === 'string' ? req.query.country : '',
       page: typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1,
     });
-    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
+    res.setHeader('Cache-Control', 'public, max-age=120, s-maxage=600, stale-while-revalidate=3600');
     res.json(data);
   } catch (err) {
     sendUpstreamError(res, err);
@@ -129,7 +129,7 @@ app.get('/api/suggest', async (req, res) => {
 app.get('/api/comic/:slug', async (req, res) => {
   try {
     const data = await getComicDetail(req.params.slug);
-    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=1800, stale-while-revalidate=86400');
     res.json(data);
   } catch (err) {
     sendUpstreamError(res, err);
@@ -139,7 +139,7 @@ app.get('/api/comic/:slug', async (req, res) => {
 app.get('/api/chapter/:chapterSlug', async (req, res) => {
   try {
     const data = await getChapterDetail(req.params.chapterSlug);
-    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=1800, stale-while-revalidate=86400');
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800');
     res.json(data);
   } catch (err) {
     sendUpstreamError(res, err);
@@ -192,7 +192,9 @@ app.get('/api/image', async (req, res) => {
     const buffer = Buffer.from(arrayBuf);
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Length', String(buffer.length));
-    res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
+    // Ảnh không bao giờ đổi với cùng 1 URL: cache dài + immutable để
+    // lần đọc sau lấy thẳng từ CDN/trình duyệt, không qua proxy nữa.
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable, s-maxage=31536000, stale-while-revalidate=86400');
     return res.send(buffer);
   } catch {
     return res.status(502).end();

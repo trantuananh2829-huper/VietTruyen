@@ -23,7 +23,7 @@ import type {
   HistoryEntry,
   OfflineChapterMeta,
 } from '../types';
-import { fetchComicDetail, proxyImageUrl } from '../lib/api';
+import { fetchChapterContent, fetchComicDetail, proxyImageUrl } from '../lib/api';
 import { getOfflineComic } from '../lib/storage';
 
 interface ComicDetailViewProps {
@@ -104,6 +104,19 @@ export function ComicDetailView({
 
     return () => ctrl.abort();
   }, [slug, reloadKey]);
+
+  // Tải trước nội dung chương mới nhất + chương đang đọc dở ngay khi mở
+  // trang chi tiết: bấm "Đọc" là có dữ liệu sẵn trong cache trình duyệt,
+  // không phải chờ ~3-4s tải từ nguồn nữa.
+  useEffect(() => {
+    if (!comic || comic.chapters.length === 0) return;
+    const targets = new Set<string>();
+    targets.add(comic.chapters[0].slug);
+    if (historyEntry?.chapterSlug) targets.add(historyEntry.chapterSlug);
+    for (const target of targets) {
+      fetchChapterContent(target).catch(() => {});
+    }
+  }, [comic, historyEntry?.chapterSlug]);
 
   const offlineSet = useMemo(() => {
     return new Set(offlineChapters.filter((c) => c.comicSlug === slug).map((c) => c.chapterSlug));

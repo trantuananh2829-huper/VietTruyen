@@ -506,6 +506,33 @@ export function ReaderView({
     }
   }, [activeSlug, chapters, settings.autoNextChapter, prefetchChapter]);
 
+  // Tải trước ảnh: đang đọc trang N thì tải sẵn 2 trang sau (và 2 trang
+  // đầu của chương kế khi sắp hết chương) để cuộn tới là có ảnh ngay,
+  // không phải chờ proxy tải từng ảnh (~1-2s/ảnh).
+  const preloadedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (chapters.length === 0 || !activeChapter) return;
+    const urls: string[] = [];
+    const imgs = activeChapter.images || [];
+    for (let i = currentPage + 1; i <= currentPage + 2 && i < imgs.length; i++) {
+      urls.push(imgs[i].src);
+    }
+    if (currentPage >= imgs.length - 3 && activeChapter.nextChapter) {
+      const next = chapters.find((c) => c.chapterSlug === activeChapter.nextChapter);
+      if (next) {
+        for (let i = 0; i < Math.min(2, next.images.length); i++) {
+          urls.push(next.images[i].src);
+        }
+      }
+    }
+    for (const src of urls) {
+      if (!src || preloadedRef.current.has(src)) continue;
+      preloadedRef.current.add(src);
+      const img = new Image();
+      img.src = src;
+    }
+  }, [activeChapter, currentPage, chapters]);
+
   // Cuộn: lưu tiến trình theo từng chương đang đọc (không tính cả hàng đợi).
   useEffect(() => {
     if (chapters.length === 0) return;
