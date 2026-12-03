@@ -143,3 +143,12 @@ export interface DownloadProgress {
   status: 'downloading' | 'error';
   error?: string;
 }
+
+/** Tiến độ tải hàng loạt (tải tất cả / tải N chương), chạy tuần tự từng chương. */
+export interface BatchDownloadProgress {
+  total: number;
+  done: number;
+  failed: number;
+  currentSlug: string | null;
+  active: boolean;
+}

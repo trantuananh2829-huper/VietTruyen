@@ -5,6 +5,7 @@ import { screenVariants, spring } from './lib/anim';
 import { BookMarked, Compass, Search, Settings, WifiOff } from './components/icons';
 import type {
   AppSettings,
+  BatchDownloadProgress,
   ComicDetail,
   DownloadProgress,
   FavoriteEntry,
@@ -78,6 +79,7 @@ export default function App() {
   const [offlineChapters, setOfflineChapters] = useState<OfflineChapterMeta[]>([]);
   const [offlineLoading, setOfflineLoading] = useState(true);
   const [downloads, setDownloads] = useState<Record<string, DownloadProgress>>({});
+  const [batchDownload, setBatchDownload] = useState<BatchDownloadProgress | null>(null);
   const [genres, setGenres] = useState<Genre[]>([]);
   const [selectedGenre, setSelectedGenre] = useState<Genre | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() => navigator.onLine);
@@ -86,6 +88,19 @@ export default function App() {
 
   const cachedComicRef = useRef<ComicDetail | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  // Hàng đợi tải offline: chạy tuần tự từng chương để không dội nguồn
+  // (tải tất cả có thể là hàng trăm chương — tải song song sẽ lỗi / treo máy).
+  const downloadQueueRef = useRef<
+    { chapterSlug: string; comicInfo: { slug: string; title: string; cover: string; detail?: ComicDetail }; isBatch: boolean }[]
+  >([]);
+  const queueRunningRef = useRef(false);
+  const cancelBatchRef = useRef(false);
+  const batchActiveRef = useRef(false);
+  const batchTotalRef = useRef(0);
+  const batchDoneRef = useRef(0);
+  const batchFailedRef = useRef(0);
+  const activeDownloadSlugsRef = useRef(new Set<string>());
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -225,42 +240,142 @@ export default function App() {
     saveHistory([]);
   }, []);
 
+  const updateBatchState = useCallback((currentSlug: string | null) => {
+    setBatchDownload({
+      total: batchTotalRef.current,
+      done: batchDoneRef.current,
+      failed: batchFailedRef.current,
+      currentSlug,
+      active: true,
+    });
+  }, []);
+
+  const processDownloadQueue = useCallback(async () => {
+    if (queueRunningRef.current) return;
+    queueRunningRef.current = true;
+    try {
+      while (downloadQueueRef.current.length > 0) {
+        if (cancelBatchRef.current) {
+          // Hủy: bỏ các chương hàng loạt còn chờ, giữ lại chương lẻ (nếu có).
+          downloadQueueRef.current = downloadQueueRef.current.filter((item) => {
+            if (item.isBatch) {
+              activeDownloadSlugsRef.current.delete(item.chapterSlug);
+              return false;
+            }
+            return true;
+          });
+          if (downloadQueueRef.current.length === 0) break;
+        }
+        const item = downloadQueueRef.current.shift();
+        if (!item) break;
+        const { chapterSlug, comicInfo, isBatch } = item;
+        if (batchActiveRef.current) updateBatchState(chapterSlug);
+        setDownloads((prev) => ({
+          ...prev,
+          [chapterSlug]: { chapterSlug, done: 0, total: 0, status: 'downloading' },
+        }));
+        try {
+          await downloadChapterOffline(chapterSlug, comicInfo, (done, total) => {
+            setDownloads((prev) => ({
+              ...prev,
+              [chapterSlug]: { chapterSlug, done, total, status: 'downloading' },
+            }));
+          });
+          if (isBatch) batchDoneRef.current += 1;
+          refreshOffline();
+          if (!isBatch) showToast('Đã tải chương để đọc offline');
+        } catch (err) {
+          if (isBatch) batchFailedRef.current += 1;
+          if (!isBatch) {
+            const msg = err instanceof Error ? err.message : 'Tải chương thất bại';
+            showToast(`Lỗi tải offline: ${msg}`);
+          }
+        } finally {
+          activeDownloadSlugsRef.current.delete(chapterSlug);
+          setDownloads((prev) => {
+            const next = { ...prev };
+            delete next[chapterSlug];
+            return next;
+          });
+          if (batchActiveRef.current) updateBatchState(null);
+        }
+      }
+    } finally {
+      queueRunningRef.current = false;
+      if (batchActiveRef.current) {
+        const wasCancelled = cancelBatchRef.current;
+        const done = batchDoneRef.current;
+        const failed = batchFailedRef.current;
+        const total = batchTotalRef.current;
+        batchActiveRef.current = false;
+        cancelBatchRef.current = false;
+        batchTotalRef.current = 0;
+        batchDoneRef.current = 0;
+        batchFailedRef.current = 0;
+        setBatchDownload(null);
+        showToast(
+          `Đã tải xong ${done}/${total} chương${failed > 0 ? `, lỗi ${failed} chương` : ''}${wasCancelled ? ' (đã hủy)' : ''}`
+        );
+      }
+    }
+  }, [refreshOffline, showToast, updateBatchState]);
+
+  /** Cho chương vào hàng đợi (bỏ trùng + bỏ chương đang tải). Trả về số chương được thêm. */
+  const enqueueDownloads = useCallback(
+    (
+      chapterSlugs: string[],
+      comicInfo: { slug: string; title: string; cover: string; detail?: ComicDetail },
+      isBatch: boolean
+    ): number => {
+      const fresh = chapterSlugs.filter((slug) => {
+        if (activeDownloadSlugsRef.current.has(slug)) return false;
+        activeDownloadSlugsRef.current.add(slug);
+        return true;
+      });
+      if (fresh.length === 0) return 0;
+      if (isBatch || batchActiveRef.current) {
+        if (!batchActiveRef.current) {
+          batchActiveRef.current = true;
+          batchTotalRef.current = 0;
+          batchDoneRef.current = 0;
+          batchFailedRef.current = 0;
+        }
+        batchTotalRef.current += fresh.length;
+        updateBatchState(null);
+      }
+      downloadQueueRef.current.push(
+        ...fresh.map((chapterSlug) => ({ chapterSlug, comicInfo, isBatch }))
+      );
+      void processDownloadQueue();
+      return fresh.length;
+    },
+    [processDownloadQueue, updateBatchState]
+  );
+
   const handleDownloadChapter = useCallback(
     async (
       chapterSlug: string,
       comicInfo: { slug: string; title: string; cover: string; detail?: ComicDetail }
     ) => {
-      setDownloads((prev) => ({
-        ...prev,
-        [chapterSlug]: { chapterSlug, done: 0, total: 0, status: 'downloading' },
-      }));
-
-      try {
-        await downloadChapterOffline(chapterSlug, comicInfo, (done, total) => {
-          setDownloads((prev) => ({
-            ...prev,
-            [chapterSlug]: { chapterSlug, done, total, status: 'downloading' },
-          }));
-        });
-        setDownloads((prev) => {
-          const next = { ...prev };
-          delete next[chapterSlug];
-          return next;
-        });
-        refreshOffline();
-        showToast('Đã tải chương để đọc offline');
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Tải chương thất bại';
-        setDownloads((prev) => {
-          const next = { ...prev };
-          delete next[chapterSlug];
-          return next;
-        });
-        showToast(`Lỗi tải offline: ${msg}`);
-      }
+      enqueueDownloads([chapterSlug], comicInfo, false);
     },
-    [refreshOffline, showToast]
+    [enqueueDownloads]
   );
+
+  const handleDownloadChapters = useCallback(
+    (
+      chapterSlugs: string[],
+      comicInfo: { slug: string; title: string; cover: string; detail?: ComicDetail }
+    ) => {
+      const added = enqueueDownloads(chapterSlugs, comicInfo, true);
+      if (added === 0) showToast('Các chương này đã tải hoặc đang tải rồi');
+    },
+    [enqueueDownloads, showToast]
+  );
+
+  const handleCancelBatchDownload = useCallback(() => {
+    cancelBatchRef.current = true;
+  }, []);
 
   const handleDeleteOfflineChapter = useCallback(
     async (chapterSlug: string) => {
@@ -445,6 +560,7 @@ export default function App() {
           historyEntry={history.find((h) => h.slug === route.slug)}
           offlineChapters={offlineChapters}
           downloads={downloads}
+          batchDownload={batchDownload}
           onBack={goBackFromDetail}
           onToggleFavorite={handleToggleFavorite}
           onOpenChapter={(chapSlug, comic) => openChapter(chapSlug, comic)}
@@ -456,6 +572,15 @@ export default function App() {
               detail: comic,
             })
           }
+          onDownloadChapters={(chapSlugs, comic) =>
+            handleDownloadChapters(chapSlugs, {
+              slug: comic.slug,
+              title: comic.title,
+              cover: comic.cover,
+              detail: comic,
+            })
+          }
+          onCancelBatchDownload={handleCancelBatchDownload}
           onDeleteOfflineChapter={handleDeleteOfflineChapter}
           onSelectGenre={(g) => {
             setSelectedGenre(g);

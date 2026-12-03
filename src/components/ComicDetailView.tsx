@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Item, Pressable, Stagger, fadeUp, scaleIn } from '../lib/anim';
-import { ArrowDownUp, ArrowLeft, Bookmark, BookmarkCheck, Check, CheckCircle2, Download, Eye, Heart, Loader2, Play, RefreshCw, Search, Trash2, WifiOff } from './icons';
+import { ArrowDownUp, ArrowLeft, Bookmark, BookmarkCheck, Check, CheckCircle2, Download, Eye, Heart, Loader2, Play, RefreshCw, Search, Trash2, WifiOff, X } from './icons';
 import type {
+  BatchDownloadProgress,
   ComicDetail,
   DownloadProgress,
   Genre,
@@ -19,10 +20,13 @@ interface ComicDetailViewProps {
   historyEntry?: HistoryEntry;
   offlineChapters: OfflineChapterMeta[];
   downloads: Record<string, DownloadProgress>;
+  batchDownload: BatchDownloadProgress | null;
   onBack: () => void;
   onToggleFavorite: (comic: ComicDetail) => void;
   onOpenChapter: (chapterSlug: string, comic: ComicDetail) => void;
   onDownloadChapter: (chapterSlug: string, comic: ComicDetail) => void;
+  onDownloadChapters: (chapterSlugs: string[], comic: ComicDetail) => void;
+  onCancelBatchDownload: () => void;
   onDeleteOfflineChapter: (chapterSlug: string) => void;
   onSelectGenre: (genre: Genre) => void;
 }
@@ -33,10 +37,13 @@ export function ComicDetailView({
   historyEntry,
   offlineChapters,
   downloads,
+  batchDownload,
   onBack,
   onToggleFavorite,
   onOpenChapter,
   onDownloadChapter,
+  onDownloadChapters,
+  onCancelBatchDownload,
   onDeleteOfflineChapter,
   onSelectGenre,
 }: ComicDetailViewProps) {
@@ -49,6 +56,8 @@ export function ComicDetailView({
   const [sortAsc, setSortAsc] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
+  const [dlCount, setDlCount] = useState('10');
+  const [dlScope, setDlScope] = useState<'from-start' | 'from-current' | 'latest'>('from-current');
   const [reloadKey, setReloadKey] = useState(0);
   const reduced = useReducedMotion();
 
@@ -136,13 +145,58 @@ export function ComicDetailView({
 
   const downloadSelected = () => {
     if (!comic) return;
-    for (const chapSlug of selectedSlugs) {
-      if (!offlineSet.has(chapSlug)) {
-        onDownloadChapter(chapSlug, comic);
-      }
-    }
+    const targets = selectedSlugs.filter((s) => !offlineSet.has(s));
+    if (targets.length > 0) onDownloadChapters(targets, comic);
     setSelectedSlugs([]);
     setSelectMode(false);
+  };
+
+  // --- Tải tất cả / tải N chương (chỉ chương chưa tải, theo thứ tự đọc) ---
+  // comic.chapters trả về mới → cũ, nên đảo lại để có thứ tự cũ → mới.
+  const chaptersOldestFirst = useMemo(
+    () => (comic ? [...comic.chapters].reverse() : []),
+    [comic]
+  );
+  const notDownloadedOldestFirst = useMemo(
+    () => chaptersOldestFirst.filter((c) => !offlineSet.has(c.slug)),
+    [chaptersOldestFirst, offlineSet]
+  );
+  const notDownloadedNewestFirst = useMemo(
+    () => (comic ? comic.chapters.filter((c) => !offlineSet.has(c.slug)) : []),
+    [comic, offlineSet]
+  );
+  const remainingCount = notDownloadedOldestFirst.length;
+
+  const resolveCustomList = (): string[] => {
+    const n = Math.max(1, Math.min(parseInt(dlCount, 10) || 10, remainingCount));
+    if (dlScope === 'latest') return notDownloadedNewestFirst.slice(0, n).map((c) => c.slug);
+    if (dlScope === 'from-current' && historyEntry?.chapterSlug) {
+      const idx = chaptersOldestFirst.findIndex((c) => c.slug === historyEntry.chapterSlug);
+      const fromCurrent = idx >= 0 ? chaptersOldestFirst.slice(idx) : chaptersOldestFirst;
+      return fromCurrent.filter((c) => !offlineSet.has(c.slug)).slice(0, n).map((c) => c.slug);
+    }
+    return notDownloadedOldestFirst.slice(0, n).map((c) => c.slug);
+  };
+
+  const confirmIfLarge = (count: number): boolean => {
+    if (count <= 30) return true;
+    return window.confirm(
+      `Tải ${count} chương? Truyện dài sẽ tốn nhiều dung lượng và thời gian, nên để máy mở và có mạng ổn định.`
+    );
+  };
+
+  const downloadAll = () => {
+    if (!comic || remainingCount === 0) return;
+    if (!confirmIfLarge(remainingCount)) return;
+    onDownloadChapters(notDownloadedOldestFirst.map((c) => c.slug), comic);
+  };
+
+  const downloadCustom = () => {
+    if (!comic || remainingCount === 0) return;
+    const targets = resolveCustomList();
+    if (targets.length === 0) return;
+    if (!confirmIfLarge(targets.length)) return;
+    onDownloadChapters(targets, comic);
   };
 
   return (
@@ -323,6 +377,81 @@ export function ComicDetailView({
                   </Pressable>
                 </div>
               </div>
+
+              {!offlineMode && comic.chapters.length > 0 && (
+                <div className="dl-panel">
+                  {batchDownload?.active ? (
+                    <>
+                      <div className="dl-panel-row">
+                        <Loader2 size={14} className="spin" />
+                        <span>
+                          Đang tải {batchDownload.done}/{batchDownload.total} chương
+                          {batchDownload.failed > 0 && ` • Lỗi ${batchDownload.failed}`}
+                        </span>
+                        <Pressable className="text-btn danger-text" onClick={onCancelBatchDownload}>
+                          <X size={14} />
+                          Hủy
+                        </Pressable>
+                      </div>
+                      <div className="dl-progress-track">
+                        <div
+                          className="dl-progress-fill"
+                          style={{
+                            width: `${batchDownload.total > 0 ? Math.round(((batchDownload.done + batchDownload.failed) / batchDownload.total) * 100) : 0}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="muted-sm">Tải tuần tự từng chương — hủy sẽ dừng sau chương đang tải.</span>
+                    </>
+                  ) : (
+                    <>
+                      <div className="dl-panel-row">
+                        <Download size={14} />
+                        <span>Tải</span>
+                        <input
+                          type="number"
+                          className="dl-count-input"
+                          value={dlCount}
+                          min={1}
+                          max={Math.max(remainingCount, 1)}
+                          onChange={(e) => setDlCount(e.target.value.replace(/[^0-9]/g, ''))}
+                          aria-label="Số chương muốn tải"
+                        />
+                        <span>chương</span>
+                        <select
+                          className="dl-scope-select"
+                          value={dlScope}
+                          onChange={(e) => setDlScope(e.target.value as typeof dlScope)}
+                          aria-label="Tải từ đâu"
+                        >
+                          <option value="from-start">Từ đầu truyện</option>
+                          <option value="from-current">Từ chương đang đọc</option>
+                          <option value="latest">Chương mới nhất</option>
+                        </select>
+                        <Pressable
+                          className="btn-primary btn-sm"
+                          disabled={remainingCount === 0}
+                          onClick={downloadCustom}
+                        >
+                          Tải về
+                        </Pressable>
+                      </div>
+                      <div className="dl-panel-row">
+                        <Pressable
+                          className="text-btn"
+                          disabled={remainingCount === 0}
+                          onClick={downloadAll}
+                        >
+                          Tải tất cả {remainingCount > 0 ? `(${remainingCount} chương chưa tải)` : '(đã tải hết)'}
+                        </Pressable>
+                        {remainingCount === 0 && (
+                          <span className="muted-sm">Đã tải hết các chương của truyện này.</span>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
               <AnimatePresence>
                 {selectMode && (
