@@ -3115,3 +3115,31 @@ body {
   padding: 14px 4px;
   text-align: center;
 }
+
+/* Performance: long lists skip off-screen rendering; plain buttons get a
+   cheap CSS press effect instead of a JS animation per row. */
+.chapter-row,
+.drawer-chap-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
+}
+
+.chapter-row-main,
+.chapter-row .check-box,
+.chapter-row .icon-btn-ghost,
+.drawer-chap-row {
+  transition: transform 0.12s ease-out;
+}
+
+.chapter-row-main:active:not(:disabled),
+.chapter-row .check-box:active,
+.chapter-row .icon-btn-ghost:active,
+.drawer-chap-row:active {
+  transform: scale(0.97);
+}
+
+/* HUD is ~92% opaque already; blurring the page under it every scroll frame is costly. */
+.reader-hud {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}

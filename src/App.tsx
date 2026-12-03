@@ -555,13 +555,12 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      <AnimatePresence mode="wait">
+      {/* Entrance-only transition: waiting for the old screen's exit made navigation feel laggy. */}
         <motion.div
           key={routeKey}
           variants={screenVariants}
           initial={reduced ? false : 'hidden'}
           animate={reduced ? undefined : 'show'}
-          exit={reduced ? undefined : 'exit'}
         >
       <Suspense fallback={null}>
       {route.kind === 'tab' && route.tab === 'explore' && (
@@ -683,7 +682,6 @@ export default function App() {
       )}
       </Suspense>
         </motion.div>
-      </AnimatePresence>
 
       {route.kind === 'tab' && (
         <nav className="bottom-nav" aria-label="Điều hướng chính">
