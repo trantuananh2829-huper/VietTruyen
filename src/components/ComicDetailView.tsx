@@ -28,6 +28,8 @@ interface ComicDetailViewProps {
   onDownloadChapters: (chapterSlugs: string[], comic: ComicDetail) => void;
   onCancelBatchDownload: () => void;
   onDeleteOfflineChapter: (chapterSlug: string) => void;
+  onDeleteOfflineChapters: (chapterSlugs: string[]) => void;
+  onMarkChapters: (comic: ComicDetail, chapterSlugs: string[], read: boolean) => void;
   onSelectGenre: (genre: Genre) => void;
 }
 
@@ -45,6 +47,8 @@ export function ComicDetailView({
   onDownloadChapters,
   onCancelBatchDownload,
   onDeleteOfflineChapter,
+  onDeleteOfflineChapters,
+  onMarkChapters,
   onSelectGenre,
 }: ComicDetailViewProps) {
   const [comic, setComic] = useState<ComicDetail | null>(null);
@@ -54,6 +58,7 @@ export function ComicDetailView({
   const [descExpanded, setDescExpanded] = useState(false);
   const [chapQuery, setChapQuery] = useState('');
   const [sortAsc, setSortAsc] = useState(false);
+  const [chapFilter, setChapFilter] = useState<'all' | 'unread' | 'read' | 'offline'>('all');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
   const [dlCount, setDlCount] = useState('10');
@@ -125,9 +130,13 @@ export function ComicDetailView({
     if (!comic) return [];
     const list = sortAsc ? [...comic.chapters].reverse() : comic.chapters;
     const q = chapQuery.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((c) => c.name.toLowerCase().includes(q) || c.slug.toLowerCase().includes(q));
-  }, [comic, chapQuery, sortAsc]);
+    return list.filter((c) => {
+      if (chapFilter === 'read' && !readSet.has(c.slug)) return false;
+      if (chapFilter === 'unread' && readSet.has(c.slug)) return false;
+      if (chapFilter === 'offline' && !offlineSet.has(c.slug)) return false;
+      return !q || c.name.toLowerCase().includes(q) || c.slug.toLowerCase().includes(q);
+    });
+  }, [comic, chapQuery, sortAsc, chapFilter, readSet, offlineSet]);
 
   const firstChapter = comic && comic.chapters.length > 0 ? comic.chapters[comic.chapters.length - 1] : null;
   const primaryChapterSlug = historyEntry?.chapterSlug || firstChapter?.slug || '';
@@ -140,6 +149,33 @@ export function ComicDetailView({
   const toggleSelectChapter = (chapSlug: string) => {
     setSelectedSlugs((prev) =>
       prev.includes(chapSlug) ? prev.filter((s) => s !== chapSlug) : [...prev, chapSlug]
+    );
+  };
+
+  const exitSelect = () => {
+    setSelectedSlugs([]);
+    setSelectMode(false);
+  };
+
+  const markSelected = (read: boolean) => {
+    if (!comic || selectedSlugs.length === 0) return;
+    onMarkChapters(comic, selectedSlugs, read);
+    exitSelect();
+  };
+
+  const deleteSelectedOffline = () => {
+    const targets = selectedSlugs.filter((s) => offlineSet.has(s));
+    if (targets.length === 0) return;
+    if (!window.confirm(`Xóa ${targets.length} chương đã tải khỏi máy?`)) return;
+    onDeleteOfflineChapters(targets);
+    exitSelect();
+  };
+
+  const scrollToCurrentChapter = () => {
+    setChapFilter('all');
+    setChapQuery('');
+    requestAnimationFrame(() =>
+      document.querySelector('.chapter-row-current')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     );
   };
 
@@ -356,16 +392,20 @@ export function ComicDetailView({
                   )}
                 </h3>
                 <div className="chapter-toolbar-actions">
-                  {!offlineMode && (
-                    <Pressable
-                      className={`mini-pill ${selectMode ? 'mini-pill-active' : ''}`}
-                      onClick={() => {
-                        setSelectMode((v) => !v);
-                        setSelectedSlugs([]);
-                      }}
-                    >
-                      <Download size={14} />
-                      {selectMode ? 'Hủy chọn' : 'Tải nhiều'}
+                  <Pressable
+                    className={`mini-pill ${selectMode ? 'mini-pill-active' : ''}`}
+                    onClick={() => {
+                      setSelectMode((v) => !v);
+                      setSelectedSlugs([]);
+                    }}
+                  >
+                    <CheckCircle2 size={14} />
+                    {selectMode ? 'Hủy chọn' : 'Chọn nhiều'}
+                  </Pressable>
+                  {historyEntry && (
+                    <Pressable className="mini-pill" onClick={scrollToCurrentChapter}>
+                      <Eye size={14} />
+                      Đang đọc
                     </Pressable>
                   )}
                   <Pressable
@@ -469,26 +509,73 @@ export function ComicDetailView({
                         className="text-btn"
                         onClick={() =>
                           setSelectedSlugs(
-                            filteredChapters
-                              .filter((c) => !offlineSet.has(c.slug))
-                              .slice(0, 10)
-                              .map((c) => c.slug)
+                            selectedSlugs.length === filteredChapters.length
+                              ? []
+                              : filteredChapters.map((c) => c.slug)
                           )
                         }
                       >
-                        Chọn 10 chương
+                        {selectedSlugs.length === filteredChapters.length && filteredChapters.length > 0
+                          ? 'Bỏ chọn hết'
+                          : `Chọn hết (${filteredChapters.length})`}
                       </Pressable>
                       <Pressable
-                        className="btn-primary btn-sm"
+                        className="text-btn"
                         disabled={selectedSlugs.length === 0}
-                        onClick={downloadSelected}
+                        onClick={() => markSelected(true)}
                       >
-                        Tải về ({selectedSlugs.length})
+                        <Check size={14} />
+                        Đã đọc
                       </Pressable>
+                      <Pressable
+                        className="text-btn"
+                        disabled={selectedSlugs.length === 0}
+                        onClick={() => markSelected(false)}
+                      >
+                        Chưa đọc
+                      </Pressable>
+                      <Pressable
+                        className="text-btn danger-text"
+                        disabled={!selectedSlugs.some((s) => offlineSet.has(s))}
+                        onClick={deleteSelectedOffline}
+                      >
+                        <Trash2 size={14} />
+                        Xóa offline
+                      </Pressable>
+                      {!offlineMode && (
+                        <Pressable
+                          className="btn-primary btn-sm"
+                          disabled={!selectedSlugs.some((s) => !offlineSet.has(s))}
+                          onClick={downloadSelected}
+                        >
+                          <Download size={14} />
+                          Tải về ({selectedSlugs.filter((s) => !offlineSet.has(s)).length})
+                        </Pressable>
+                      )}
                     </div>
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              <div className="chip-row chap-filter-row" role="group" aria-label="Lọc chương">
+                {(
+                  [
+                    ['all', `Tất cả (${comic.chapters.length})`],
+                    ['unread', `Chưa đọc (${comic.chapters.filter((c) => !readSet.has(c.slug)).length})`],
+                    ['read', `Đã đọc (${comic.chapters.filter((c) => readSet.has(c.slug)).length})`],
+                    ['offline', `Đã tải (${offlineSet.size})`],
+                  ] as const
+                ).map(([id, label]) => (
+                  <Pressable
+                    key={id}
+                    className={`mini-pill ${chapFilter === id ? 'mini-pill-active' : ''}`}
+                    aria-pressed={chapFilter === id}
+                    onClick={() => setChapFilter(id)}
+                  >
+                    {label}
+                  </Pressable>
+                ))}
+              </div>
 
               {comic.chapters.length > 12 && (
                 <div className="chap-search-wrap">
@@ -503,6 +590,9 @@ export function ComicDetailView({
                 </div>
               )}
 
+              {filteredChapters.length === 0 && (
+                <p className="muted-sm chap-empty">Không có chương nào khớp bộ lọc.</p>
+              )}
               <Stagger className="chapter-list" stagger={0.02}>
                 {filteredChapters.map((ch) => {
                   const isRead = readSet.has(ch.slug);

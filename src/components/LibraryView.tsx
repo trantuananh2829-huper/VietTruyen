@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Item, Pressable, Stagger, fadeUp, spring } from '../lib/anim';
-import { Bookmark, Clock, Download, Play, Trash2, WifiOff } from './icons';
+import { Bookmark, Clock, Download, Play, Search, Trash2, WifiOff } from './icons';
 import type { FavoriteEntry, HistoryEntry, OfflineChapterMeta } from '../types';
 import { proxyImageUrl } from '../lib/api';
 import { formatBytes, formatRelativeTime } from '../lib/storage';
@@ -37,6 +37,24 @@ export function LibraryView({
 }: LibraryViewProps) {
   const [subTab, setSubTab] = useState<LibraryTab>('favorites');
   const [expandedOffline, setExpandedOffline] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [favSort, setFavSort] = useState<'added' | 'recent' | 'title'>('added');
+
+  const matches = (title: string) => {
+    const q = query.trim().toLowerCase();
+    return !q || title.toLowerCase().includes(q);
+  };
+
+  const visibleFavorites = useMemo(() => {
+    const readAt = new Map(history.map((h) => [h.slug, h.updatedAt]));
+    const q = query.trim().toLowerCase();
+    const list = favorites.filter((f) => !q || f.title.toLowerCase().includes(q));
+    if (favSort === 'title') return [...list].sort((a, b) => a.title.localeCompare(b.title, 'vi'));
+    if (favSort === 'recent') {
+      return [...list].sort((a, b) => (readAt.get(b.slug) ?? 0) - (readAt.get(a.slug) ?? 0));
+    }
+    return list;
+  }, [favorites, history, query, favSort]);
 
   const offlineCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -130,6 +148,35 @@ export function LibraryView({
       </div>
 
       <div className="screen-content">
+        {((subTab === 'favorites' && favorites.length > 0) ||
+          (subTab === 'history' && history.length > 0) ||
+          (subTab === 'offline' && offlineGroups.length > 0)) && (
+          <div className="lib-tools">
+            <label className="chap-search-wrap">
+              <Search size={15} />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Tìm trong tủ truyện..."
+                className="chap-search-input"
+                aria-label="Tìm trong tủ truyện"
+              />
+            </label>
+            {subTab === 'favorites' && (
+              <select
+                className="dl-scope-select"
+                value={favSort}
+                onChange={(e) => setFavSort(e.target.value as typeof favSort)}
+                aria-label="Sắp xếp truyện theo dõi"
+              >
+                <option value="added">Mới theo dõi</option>
+                <option value="recent">Đọc gần đây</option>
+                <option value="title">Tên A → Z</option>
+              </select>
+            )}
+          </div>
+        )}
         {subTab === 'favorites' &&
           (favorites.length === 0 ? (
             <motion.div
@@ -144,7 +191,7 @@ export function LibraryView({
             </motion.div>
           ) : (
             <Stagger className="comic-grid" stagger={0.04}>
-              {favorites.map((fav) => {
+              {visibleFavorites.map((fav) => {
                 const hist = history.find((h) => h.slug === fav.slug);
                 return (
                   <ComicCard
@@ -178,7 +225,7 @@ export function LibraryView({
             </motion.div>
           ) : (
             <Stagger className="list-stack" stagger={0.04}>
-              {history.map((item) => (
+              {history.filter((h) => matches(h.title)).map((item) => (
                 <Item key={item.slug} className="history-row">
                   <Pressable
                     className="history-thumb-btn"
@@ -244,7 +291,7 @@ export function LibraryView({
             </motion.div>
           ) : (
             <Stagger className="list-stack" stagger={0.04}>
-              {offlineGroups.map((group) => {
+              {offlineGroups.filter((g) => matches(g.comicTitle)).map((group) => {
                 const isOpen = expandedOffline === group.comicSlug;
                 return (
                   <Item key={group.comicSlug} className="offline-card">

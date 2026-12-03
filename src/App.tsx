@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { screenVariants, spring } from './lib/anim';
@@ -28,11 +28,18 @@ import {
   saveSettings,
 } from './lib/storage';
 import { ExploreView } from './components/ExploreView';
-import { SearchView } from './components/SearchView';
-import { LibraryView } from './components/LibraryView';
-import { SettingsView } from './components/SettingsView';
-import { ComicDetailView } from './components/ComicDetailView';
-import { ReaderView } from './components/ReaderView';
+
+// Code-split secondary screens: first load only ships Explore.
+const loadSearch = () => import('./components/SearchView');
+const loadLibrary = () => import('./components/LibraryView');
+const loadSettingsView = () => import('./components/SettingsView');
+const loadDetail = () => import('./components/ComicDetailView');
+const loadReader = () => import('./components/ReaderView');
+const SearchView = lazy(() => loadSearch().then((m) => ({ default: m.SearchView })));
+const LibraryView = lazy(() => loadLibrary().then((m) => ({ default: m.LibraryView })));
+const SettingsView = lazy(() => loadSettingsView().then((m) => ({ default: m.SettingsView })));
+const ComicDetailView = lazy(() => loadDetail().then((m) => ({ default: m.ComicDetailView })));
+const ReaderView = lazy(() => loadReader().then((m) => ({ default: m.ReaderView })));
 
 type MainTab = 'explore' | 'search' | 'library' | 'settings';
 
@@ -141,6 +148,17 @@ export default function App() {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('beforeinstallprompt', onInstall);
     };
+  }, []);
+
+  // Prefetch split screens after first paint so navigation is instant and the
+  // service worker caches them for offline reading.
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      for (const load of [loadDetail, loadReader, loadSearch, loadLibrary, loadSettingsView]) {
+        load().catch(() => {});
+      }
+    }, 1500);
+    return () => window.clearTimeout(id);
   }, []);
 
   // Load genres and offline chapters metadata
@@ -386,6 +404,58 @@ export default function App() {
     [refreshOffline, showToast]
   );
 
+  const handleDeleteOfflineChapters = useCallback(
+    async (chapterSlugs: string[]) => {
+      for (const slug of chapterSlugs) await deleteOfflineChapter(slug);
+      refreshOffline();
+      showToast(`Đã xóa ${chapterSlugs.length} chương offline`);
+    },
+    [refreshOffline, showToast]
+  );
+
+  const handleMarkChapters = useCallback(
+    (comic: ComicDetail, chapterSlugs: string[], read: boolean) => {
+      setHistory((prev) => {
+        const existing = prev.find((h) => h.slug === comic.slug);
+        const readSet = new Set(existing?.readChapters || []);
+        for (const slug of chapterSlugs) {
+          if (read) readSet.add(slug);
+          else readSet.delete(slug);
+        }
+        let next: HistoryEntry[];
+        if (existing) {
+          next = prev.map((h) =>
+            h.slug === comic.slug ? { ...h, readChapters: Array.from(readSet) } : h
+          );
+        } else if (read) {
+          // No history yet: resume point becomes the newest chapter just marked.
+          const newest = comic.chapters.find((c) => readSet.has(c.slug));
+          if (!newest) return prev;
+          next = [
+            {
+              slug: comic.slug,
+              title: comic.title,
+              cover: comic.cover,
+              fallbackCover: comic.fallbackCover,
+              chapterSlug: newest.slug,
+              chapterName: newest.name,
+              scrollPercent: 100,
+              readChapters: Array.from(readSet),
+              updatedAt: Date.now(),
+            },
+            ...prev,
+          ].slice(0, 120);
+        } else {
+          return prev;
+        }
+        saveHistory(next);
+        return next;
+      });
+      showToast(`Đã đánh dấu ${chapterSlugs.length} chương là ${read ? 'đã đọc' : 'chưa đọc'}`);
+    },
+    [showToast]
+  );
+
   const handleDeleteOfflineComic = useCallback(
     async (comicSlug: string) => {
       await deleteOfflineComic(comicSlug);
@@ -493,6 +563,7 @@ export default function App() {
           animate={reduced ? undefined : 'show'}
           exit={reduced ? undefined : 'exit'}
         >
+      <Suspense fallback={null}>
       {route.kind === 'tab' && route.tab === 'explore' && (
         <ExploreView
           genres={genres}
@@ -582,6 +653,8 @@ export default function App() {
           }
           onCancelBatchDownload={handleCancelBatchDownload}
           onDeleteOfflineChapter={handleDeleteOfflineChapter}
+          onDeleteOfflineChapters={handleDeleteOfflineChapters}
+          onMarkChapters={handleMarkChapters}
           onSelectGenre={(g) => {
             setSelectedGenre(g);
             navigateTo('explore');
@@ -608,6 +681,7 @@ export default function App() {
           onDownloadChapter={handleDownloadChapter}
         />
       )}
+      </Suspense>
         </motion.div>
       </AnimatePresence>
 

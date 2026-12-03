@@ -4,7 +4,6 @@ import { Item, Pressable, Stagger, fadeUp } from '../lib/anim';
 import { ArrowCurve, ChevronLeft, ChevronRight, Flame, Moon, Play, RefreshCw, SlidersHorizontal, Sun, X } from './icons';
 import type { ComicSummary, FilterState, Genre, HistoryEntry } from '../types';
 import { fetchComicList, proxyImageUrl } from '../lib/api';
-import { BRAND_BANNER } from '../lib/brandBanner';
 import { ComicCard } from './ComicCard';
 import { FilterSheet } from './FilterSheet';
 import { ResumeBannerSkeleton } from './Skeleton';
@@ -177,7 +176,7 @@ export function ExploreView({
   return (
     <div className="screen">
       <header className="top-bar home-top-bar">
-        <img className="brand-banner" src={BRAND_BANNER} alt="ViệtTruyện" />
+        <img className="brand-banner" src="/brand-banner.webp" alt="ViệtTruyện" width={900} height={281} />
         <div className="top-bar-actions">
           <Pressable
             className={`icon-pill ${filterCount > 0 ? 'icon-pill-active' : ''}`}
