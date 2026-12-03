@@ -555,9 +555,11 @@ export function ReaderView({
     window.history.replaceState(null, '', `#/read/${encodeURIComponent(activeSlug)}`);
     activeSlugRef.current = activeSlug;
     if (prevActiveRef.current === activeSlug) return;
-    prevActiveRef.current = activeSlug;
     const ch = chapters.find((c) => c.chapterSlug === activeSlug);
+    // Mark as handled only once the chapter has loaded, otherwise opening a
+    // chapter without scrolling never records history.
     if (!ch) return;
+    prevActiveRef.current = activeSlug;
     const stored =
       historyEntry?.chapterSlug === activeSlug ? historyEntry.scrollPercent : 0;
     progressRef.current = {
