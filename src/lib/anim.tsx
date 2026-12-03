@@ -3,7 +3,7 @@
 // Rules followed throughout the app: springs + short ease-out tweens,
 // exits quicker than entrances, transform/opacity only, interruptible,
 // and every helper below respects prefers-reduced-motion.
-import type { CSSProperties, ReactNode } from 'react';
+import { Children, type CSSProperties, type ReactNode } from 'react';
 import {
   AnimatePresence,
   motion,
@@ -18,13 +18,13 @@ export { useReducedMotion };
 export const spring: Transition = { type: 'spring', stiffness: 400, damping: 30 };
 
 /** Short ease-out tween for entrances. */
-export const easeOutTween: Transition = { duration: 0.25, ease: 'easeOut' };
+export const easeOutTween: Transition = { duration: 0.2, ease: 'easeOut' };
 
 /** Exits are quicker than entrances. */
 export const exitTween: Transition = { duration: 0.15, ease: 'easeIn' };
 
 export const fadeUp: Variants = {
-  hidden: { opacity: 0, y: 12 },
+  hidden: { opacity: 0, y: 8 },
   show: { opacity: 1, y: 0, transition: easeOutTween },
 };
 
@@ -46,8 +46,8 @@ export const staggerContainer: Variants = {
 
 /** Full-screen route transition: fade + 12px slide; exit is faster. */
 export const screenVariants: Variants = {
-  hidden: { opacity: 0, y: 12 },
-  show: { opacity: 1, y: 0, transition: easeOutTween },
+  hidden: { opacity: 0, y: 6 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.16, ease: 'easeOut' } },
   exit: { opacity: 0, y: -8, transition: exitTween },
 };
 
@@ -66,6 +66,8 @@ export function Stagger({
   role?: string;
 }) {
   const reduced = useReducedMotion();
+  // Cap the whole cascade at ~0.3s so long lists don't keep animating for seconds.
+  const step = Math.min(stagger, 0.3 / Math.max(1, Children.count(children)));
   return (
     <motion.div
       className={className}
@@ -73,7 +75,7 @@ export function Stagger({
       role={role}
       variants={{
         hidden: {},
-        show: { transition: { staggerChildren: reduced ? 0 : stagger } },
+        show: { transition: { staggerChildren: reduced ? 0 : step } },
       }}
       initial={reduced ? false : 'hidden'}
       animate="show"

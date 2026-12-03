@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Item, Pressable, Stagger, fadeUp, scaleIn } from '../lib/anim';
+import { AnimatePresence, motion } from 'motion/react';
+import { Pressable, fadeUp, scaleIn } from '../lib/anim';
 import { ArrowDownUp, ArrowLeft, Bookmark, BookmarkCheck, Check, CheckCircle2, Download, Eye, Heart, Loader2, Play, RefreshCw, Search, Trash2, WifiOff, X } from './icons';
 import type {
   BatchDownloadProgress,
@@ -64,7 +64,6 @@ export function ComicDetailView({
   const [dlCount, setDlCount] = useState('10');
   const [dlScope, setDlScope] = useState<'from-start' | 'from-current' | 'latest'>('from-current');
   const [reloadKey, setReloadKey] = useState(0);
-  const reduced = useReducedMotion();
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -125,6 +124,7 @@ export function ComicDetailView({
   }, [offlineChapters, slug]);
 
   const readSet = useMemo(() => new Set(historyEntry?.readChapters || []), [historyEntry]);
+  const selectedSet = useMemo(() => new Set(selectedSlugs), [selectedSlugs]);
 
   const filteredChapters = useMemo(() => {
     if (!comic) return [];
@@ -593,34 +593,33 @@ export function ComicDetailView({
               {filteredChapters.length === 0 && (
                 <p className="muted-sm chap-empty">Không có chương nào khớp bộ lọc.</p>
               )}
-              <Stagger className="chapter-list" stagger={0.02}>
+              <div className="chapter-list">
                 {filteredChapters.map((ch) => {
                   const isRead = readSet.has(ch.slug);
                   const isCurrent = historyEntry?.chapterSlug === ch.slug;
                   const isOffline = offlineSet.has(ch.slug);
                   const dl = downloads[ch.slug];
-                  const isChecked = selectedSlugs.includes(ch.slug);
+                  const isChecked = selectedSet.has(ch.slug);
 
                   return (
-                    <Item
+                    <div
                       key={ch.slug}
                       className={`chapter-row ${isRead ? 'chapter-row-read' : ''} ${
                         isCurrent ? 'chapter-row-current' : ''
                       }`}
                     >
                       {selectMode && (
-                        <motion.button
+                        <button
                           type="button"
                           className={`check-box ${isChecked ? 'check-box-on' : ''}`}
                           onClick={() => toggleSelectChapter(ch.slug)}
                           aria-label={`Chọn ${ch.name}`}
-                          whileTap={reduced ? undefined : { scale: 0.85 }}
                         >
                           {isChecked && <Check size={14} />}
-                        </motion.button>
+                        </button>
                       )}
 
-                      <motion.button
+                      <button
                         type="button"
                         className="chapter-row-main"
                         disabled={offlineMode && !isOffline}
@@ -629,7 +628,6 @@ export function ComicDetailView({
                             ? toggleSelectChapter(ch.slug)
                             : onOpenChapter(ch.slug, comic)
                         }
-                        whileTap={reduced ? undefined : { scale: 0.98 }}
                       >
                         <div className="chapter-name-line">
                           <span className="chapter-name">{ch.name}</span>
@@ -646,7 +644,7 @@ export function ComicDetailView({
                           )}
                         </div>
                         {ch.updatedAt && <span className="chapter-date">{ch.updatedAt}</span>}
-                      </motion.button>
+                      </button>
 
                       {!selectMode && (
                         <div className="chapter-row-action">
@@ -656,33 +654,31 @@ export function ComicDetailView({
                               {dl.total > 0 ? `${dl.done}/${dl.total}` : '...'}
                             </span>
                           ) : isOffline ? (
-                            <motion.button
+                            <button
                               type="button"
                               className="icon-btn-ghost offline-done-btn"
                               onClick={() => onDeleteOfflineChapter(ch.slug)}
                               title="Đã tải offline — nhấn để xóa"
-                              whileTap={reduced ? undefined : { scale: 0.88 }}
                             >
                               <CheckCircle2 size={17} className="success-icon" />
                               <Trash2 size={14} className="hover-trash" />
-                            </motion.button>
+                            </button>
                           ) : !offlineMode ? (
-                            <motion.button
+                            <button
                               type="button"
                               className="icon-btn-ghost"
                               onClick={() => onDownloadChapter(ch.slug, comic)}
                               title="Tải chương để đọc offline"
-                              whileTap={reduced ? undefined : { scale: 0.88 }}
                             >
                               <Download size={17} />
-                            </motion.button>
+                            </button>
                           ) : null}
                         </div>
                       )}
-                    </Item>
+                    </div>
                   );
                 })}
-              </Stagger>
+              </div>
             </section>
           </>
         )}

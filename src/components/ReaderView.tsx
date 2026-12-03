@@ -83,7 +83,6 @@ function ReaderPageImage({
   const [promoChecked, setPromoChecked] = useState(false);
   const elRef = useRef<HTMLDivElement | null>(null);
   const retryTimerRef = useRef<number | null>(null);
-  const reduced = useReducedMotion();
 
   // Trang quảng cáo của nhóm dịch thường là banner ngang nằm ở 2 trang đầu
   // hoặc trang cuối của chương — thu gọn lại, người đọc bấm để xem nếu muốn.
@@ -170,15 +169,13 @@ function ReaderPageImage({
   };
 
   return (
-    <motion.div
+    // Plain div: a per-page scroll animation fought with scrolling; the image
+    // already fades in via CSS once loaded.
+    <div
       ref={elRef}
       className="reader-page-wrap"
       data-chapter={chapterSlug}
       data-page={image.index}
-      initial={reduced ? false : { opacity: 0, y: 12 }}
-      whileInView={reduced ? undefined : { opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: '-5% 0px' }}
-      transition={{ duration: 0.3, ease: 'easeOut' }}
     >
       {failed ? (
         <div className="reader-img-error">
@@ -221,7 +218,7 @@ function ReaderPageImage({
           />
         </>
       )}
-    </motion.div>
+    </div>
   );
 }
 
@@ -1095,14 +1092,13 @@ export function ReaderView({
               const offline = offlineChapters.some((o) => o.chapterSlug === ch.slug);
               const isRead = historyEntry?.readChapters?.includes(ch.slug) ?? false;
               return (
-                <motion.button
+                <button
                   key={ch.slug}
                   type="button"
                   className={`drawer-chap-row ${active ? 'drawer-chap-active' : ''} ${
                     isRead && !active ? 'drawer-chap-read' : ''
                   }`}
                   onClick={() => openChapterFromDrawer(ch.slug)}
-                  whileTap={reduced ? undefined : { scale: 0.98 }}
                 >
                   <span>{ch.name}</span>
                   <span className="drawer-chap-right">
@@ -1110,7 +1106,7 @@ export function ReaderView({
                     {offline && <WifiOff size={12} />}
                     {ch.updatedAt}
                   </span>
-                </motion.button>
+                </button>
               );
             })
           )}
