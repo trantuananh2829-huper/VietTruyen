@@ -444,7 +444,11 @@ export function ComicDetailView({
                           }}
                         />
                       </div>
-                      <span className="muted-sm">Tải tuần tự từng chương, tự thử lại khi rớt mạng và tải tiếp nếu app bị đóng giữa chừng.</span>
+                      <span className="muted-sm">
+                        {batchDownload.background
+                          ? 'Đang tải nền — vẫn tải khi tắt màn hình hoặc đóng app, xem tiến độ ở thanh thông báo.'
+                          : 'Tải tuần tự từng chương, tự thử lại khi rớt mạng và tải tiếp nếu app bị đóng giữa chừng.'}
+                      </span>
                     </>
                   ) : (
                     <>

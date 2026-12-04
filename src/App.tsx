@@ -6,6 +6,7 @@ import { BookMarked, Compass, Search, Settings, WifiOff } from './components/ico
 import type {
   AppSettings,
   BatchDownloadProgress,
+  ChapterContent,
   ComicDetail,
   DownloadProgress,
   FavoriteEntry,
@@ -19,7 +20,9 @@ import {
   deleteOfflineChapter,
   deleteOfflineComic,
   downloadChapterOffline,
+  fetchChapterWithRetry,
   getOfflineComic,
+  saveOfflineComic,
   loadPendingDownloads,
   requestPersistentStorage,
   savePendingDownloads,
@@ -32,6 +35,14 @@ import {
   saveSettings,
 } from './lib/storage';
 import { ExploreView } from './components/ExploreView';
+import {
+  abortBackgroundFetches,
+  bgFetchAvailable,
+  listActiveBackgroundFetches,
+  startBackgroundFetch,
+  takeBackgroundFetchResults,
+  type BgResult,
+} from './lib/bgfetch';
 
 // Code-split secondary screens: first load only ships Explore.
 const loadSearch = () => import('./components/SearchView');
@@ -88,7 +99,12 @@ type QueueItem = {
   comicInfo: DownloadComicInfo;
   isBatch: boolean;
   retries?: number;
+  // Bỏ qua Background Fetch (đã thử nền mà lỗi): tải bằng đường thường.
+  noBg?: boolean;
 };
+
+// Số chương mỗi lượt tải nền (mỗi lượt là 1 thông báo của Android).
+const BG_CHUNK_SIZE = 20;
 
 // Giữ màn hình sáng khi đang tải: trên điện thoại, PWA bị treo JS ngay khi
 // màn hình tắt/ứng dụng xuống nền, làm đứt các lượt tải đang chạy.
@@ -141,10 +157,26 @@ export default function App() {
   const batchDoneRef = useRef(0);
   const batchFailedRef = useRef(0);
   const activeDownloadSlugsRef = useRef(new Set<string>());
+  // Background Fetch: các lượt tải nền đang chạy (id → chương + truyện).
+  const bgPendingRef = useRef(
+    new Map<string, { slugs: string[]; comic: { slug: string; title: string; cover: string } }>()
+  );
+  const bgAvailableRef = useRef(false);
+  const handedOffRef = useRef(new Set<string>());
+  // Chương đang được chuyển sang tải nền: vẫn lưu trong hàng đợi cho tới khi
+  // trình duyệt nhận xong, để app bị đóng giữa chừng không làm mất chương.
+  const handingOffRef = useRef<QueueItem[]>([]);
+  // Danh sách ảnh của các chương sắp tải (lấy trước) để chuyển sang tải
+  // nền tức thì khi app xuống nền — lúc đó không kịp gọi API nữa.
+  const chapterMetaRef = useRef(new Map<string, ChapterContent>());
+  const prefetchingMetaRef = useRef(false);
 
   const persistQueue = useCallback(() => {
     const items = [
-      ...(currentDownloadRef.current ? [currentDownloadRef.current] : []),
+      ...handingOffRef.current,
+      ...(currentDownloadRef.current && !handedOffRef.current.has(currentDownloadRef.current.chapterSlug)
+        ? [currentDownloadRef.current]
+        : []),
       ...downloadQueueRef.current,
     ].map(({ chapterSlug, comicInfo, isBatch }) => ({
       chapterSlug,
@@ -310,8 +342,115 @@ export default function App() {
       failed: batchFailedRef.current,
       currentSlug,
       active: true,
+      background: bgPendingRef.current.size > 0,
     });
   }, []);
+
+  const finishBatchIfIdle = useCallback(() => {
+    if (!batchActiveRef.current) return;
+    if (queueRunningRef.current || downloadQueueRef.current.length > 0 || bgPendingRef.current.size > 0) {
+      return;
+    }
+    const wasCancelled = cancelBatchRef.current;
+    const done = batchDoneRef.current;
+    const failed = batchFailedRef.current;
+    const total = batchTotalRef.current;
+    batchActiveRef.current = false;
+    cancelBatchRef.current = false;
+    batchTotalRef.current = 0;
+    batchDoneRef.current = 0;
+    batchFailedRef.current = 0;
+    setBatchDownload(null);
+    showToast(
+      `Đã tải xong ${done}/${total} chương${failed > 0 ? `, lỗi ${failed} chương` : ''}${wasCancelled ? ' (đã hủy)' : ''}`
+    );
+  }, [showToast]);
+
+  const prefetchQueueMeta = useCallback(async () => {
+    if (!bgAvailableRef.current || prefetchingMetaRef.current) return;
+    prefetchingMetaRef.current = true;
+    try {
+      const targets = downloadQueueRef.current
+        .filter((q) => q.isBatch && !q.noBg && !chapterMetaRef.current.has(q.chapterSlug))
+        .slice(0, BG_CHUNK_SIZE * 2);
+      let next = 0;
+      const worker = async () => {
+        while (next < targets.length) {
+          const slug = targets[next++].chapterSlug;
+          try {
+            chapterMetaRef.current.set(slug, await fetchChapterWithRetry(slug));
+          } catch {
+            // chưa lấy được thì lúc tải thường sẽ lấy lại
+          }
+        }
+      };
+      await Promise.all([worker(), worker()]);
+    } finally {
+      prefetchingMetaRef.current = false;
+    }
+  }, []);
+
+  /**
+   * App xuống nền (tắt màn hình, chuyển app) khi đang tải hàng loạt: giao
+   * các chương còn lại cho Background Fetch để trình duyệt tải tiếp kể cả
+   * khi app bị treo/đóng. Khi app mở, tải thường vẫn nhanh hơn nhiều.
+   */
+  const handOffToBackground = useCallback(async () => {
+    if (!bgAvailableRef.current || cancelBatchRef.current) return;
+    const current = currentDownloadRef.current;
+    const candidates = [
+      ...(current?.isBatch && !current.noBg ? [current] : []),
+      ...downloadQueueRef.current.filter((q) => q.isBatch && !q.noBg),
+    ].filter((q) => chapterMetaRef.current.has(q.chapterSlug));
+    if (candidates.length === 0) return;
+
+    const handed = new Set(candidates.map((q) => q.chapterSlug));
+    handed.forEach((slug) => handedOffRef.current.add(slug));
+    handingOffRef.current = candidates;
+    downloadQueueRef.current = downloadQueueRef.current.filter((q) => !handed.has(q.chapterSlug));
+    if (current && handed.has(current.chapterSlug)) currentAbortRef.current?.abort();
+
+    // Gom theo truyện, mỗi lượt tối đa BG_CHUNK_SIZE chương.
+    const byComic = new Map<string, QueueItem[]>();
+    for (const q of candidates) {
+      const list = byComic.get(q.comicInfo.slug) ?? [];
+      list.push(q);
+      byComic.set(q.comicInfo.slug, list);
+    }
+    const failedBack: QueueItem[] = [];
+    for (const items of byComic.values()) {
+      const comicInfo = items[0].comicInfo;
+      if (comicInfo.detail) void saveOfflineComic(comicInfo.detail).catch(() => {});
+      const info = { slug: comicInfo.slug, title: comicInfo.title, cover: comicInfo.cover };
+      for (let i = 0; i < items.length; i += BG_CHUNK_SIZE) {
+        const chunk = items.slice(i, i + BG_CHUNK_SIZE);
+        const contents = chunk.map((q) => chapterMetaRef.current.get(q.chapterSlug)!);
+        const id = await startBackgroundFetch(info, contents);
+        if (id) {
+          bgPendingRef.current.set(id, { slugs: chunk.map((q) => q.chapterSlug), comic: info });
+          // Trình duyệt đã nhận: bỏ khỏi hàng đợi đã lưu.
+          const done = new Set(chunk.map((q) => q.chapterSlug));
+          handingOffRef.current = handingOffRef.current.filter((q) => !done.has(q.chapterSlug));
+          persistQueue();
+        } else {
+          failedBack.push(...chunk);
+        }
+      }
+    }
+    handingOffRef.current = [];
+    for (const q of candidates) {
+      handedOffRef.current.delete(q.chapterSlug);
+      chapterMetaRef.current.delete(q.chapterSlug);
+    }
+    if (failedBack.length > 0) {
+      // Trình duyệt từ chối tải nền: trả lại hàng đợi thường.
+      bgAvailableRef.current = false;
+      downloadQueueRef.current.unshift(...failedBack);
+    }
+    persistQueue();
+    if (batchActiveRef.current) updateBatchState(null);
+    if (downloadQueueRef.current.length > 0) void processDownloadQueue();
+  }, [persistQueue, updateBatchState]);
 
   const processDownloadQueue = useCallback(async () => {
     if (queueRunningRef.current) return;
@@ -331,6 +470,7 @@ export default function App() {
           persistQueue();
           if (downloadQueueRef.current.length === 0) break;
         }
+
         const item = downloadQueueRef.current.shift();
         if (!item) break;
         currentDownloadRef.current = item;
@@ -354,18 +494,26 @@ export default function App() {
         const abort = new AbortController();
         currentAbortRef.current = abort;
         let requeued = false;
+        void prefetchQueueMeta();
         if (batchActiveRef.current) updateBatchState(chapterSlug);
         setDownloads((prev) => ({
           ...prev,
           [chapterSlug]: { chapterSlug, done: 0, total: 0, status: 'downloading' },
         }));
         try {
+          // Lấy danh sách ảnh trước (và giữ lại) để lỡ app xuống nền giữa
+          // chừng thì chuyển ngay chương này sang tải nền được.
+          let content = chapterMetaRef.current.get(chapterSlug);
+          if (!content) {
+            content = await fetchChapterWithRetry(chapterSlug, abort.signal);
+            chapterMetaRef.current.set(chapterSlug, content);
+          }
           await downloadChapterOffline(chapterSlug, comicInfo, (done, total) => {
             setDownloads((prev) => ({
               ...prev,
               [chapterSlug]: { chapterSlug, done, total, status: 'downloading' },
             }));
-          }, abort.signal);
+          }, abort.signal, content);
           if (isBatch) batchDoneRef.current += 1;
           refreshOffline();
           if (!isBatch) showToast('Đã tải chương để đọc offline');
@@ -386,7 +534,11 @@ export default function App() {
         } finally {
           currentDownloadRef.current = null;
           currentAbortRef.current = null;
-          if (!requeued) activeDownloadSlugsRef.current.delete(chapterSlug);
+          // Chương đã giao cho tải nền thì vẫn tính là đang tải.
+          if (!requeued && !handedOffRef.current.has(chapterSlug)) {
+            activeDownloadSlugsRef.current.delete(chapterSlug);
+            chapterMetaRef.current.delete(chapterSlug);
+          }
           persistQueue();
           setDownloads((prev) => {
             const next = { ...prev };
@@ -400,30 +552,17 @@ export default function App() {
       queueRunningRef.current = false;
       releaseWakeLock();
       persistQueue();
-      if (batchActiveRef.current) {
-        const wasCancelled = cancelBatchRef.current;
-        const done = batchDoneRef.current;
-        const failed = batchFailedRef.current;
-        const total = batchTotalRef.current;
-        batchActiveRef.current = false;
-        cancelBatchRef.current = false;
-        batchTotalRef.current = 0;
-        batchDoneRef.current = 0;
-        batchFailedRef.current = 0;
-        setBatchDownload(null);
-        showToast(
-          `Đã tải xong ${done}/${total} chương${failed > 0 ? `, lỗi ${failed} chương` : ''}${wasCancelled ? ' (đã hủy)' : ''}`
-        );
-      }
+      finishBatchIfIdle();
     }
-  }, [persistQueue, refreshOffline, showToast, updateBatchState]);
+  }, [finishBatchIfIdle, persistQueue, prefetchQueueMeta, refreshOffline, showToast, updateBatchState]);
 
   /** Cho chương vào hàng đợi (bỏ trùng + bỏ chương đang tải). Trả về số chương được thêm. */
   const enqueueDownloads = useCallback(
     (
       chapterSlugs: string[],
-      comicInfo: { slug: string; title: string; cover: string; detail?: ComicDetail },
-      isBatch: boolean
+      comicInfo: DownloadComicInfo,
+      isBatch: boolean,
+      noBg = false
     ): number => {
       const fresh = chapterSlugs.filter((slug) => {
         if (activeDownloadSlugsRef.current.has(slug)) return false;
@@ -442,7 +581,7 @@ export default function App() {
         updateBatchState(null);
       }
       downloadQueueRef.current.push(
-        ...fresh.map((chapterSlug) => ({ chapterSlug, comicInfo, isBatch }))
+        ...fresh.map((chapterSlug) => ({ chapterSlug, comicInfo, isBatch, noBg }))
       );
       persistQueue();
       void requestPersistentStorage();
@@ -453,20 +592,14 @@ export default function App() {
   );
 
   const handleDownloadChapter = useCallback(
-    async (
-      chapterSlug: string,
-      comicInfo: { slug: string; title: string; cover: string; detail?: ComicDetail }
-    ) => {
+    async (chapterSlug: string, comicInfo: DownloadComicInfo) => {
       enqueueDownloads([chapterSlug], comicInfo, false);
     },
     [enqueueDownloads]
   );
 
   const handleDownloadChapters = useCallback(
-    (
-      chapterSlugs: string[],
-      comicInfo: { slug: string; title: string; cover: string; detail?: ComicDetail }
-    ) => {
+    (chapterSlugs: string[], comicInfo: DownloadComicInfo) => {
       const added = enqueueDownloads(chapterSlugs, comicInfo, true);
       if (added === 0) showToast('Các chương này đã tải hoặc đang tải rồi');
     },
@@ -476,35 +609,132 @@ export default function App() {
   const handleCancelBatchDownload = useCallback(() => {
     cancelBatchRef.current = true;
     if (currentDownloadRef.current?.isBatch) currentAbortRef.current?.abort();
+    void abortBackgroundFetches(Array.from(bgPendingRef.current.keys()));
   }, []);
 
-  // App mở lại (sau khi bị hệ điều hành đóng khi chạy nền): tải tiếp các
+  // Kết quả 1 lượt tải nền (service worker đã lưu các chương đủ ảnh).
+  const handleBgResult = useCallback(
+    (result: BgResult) => {
+      const tracked = bgPendingRef.current.get(result.id);
+      bgPendingRef.current.delete(result.id);
+      const comic = tracked?.comic ?? result.comic;
+      for (const slug of result.done) {
+        activeDownloadSlugsRef.current.delete(slug);
+        if (tracked && batchActiveRef.current) batchDoneRef.current += 1;
+      }
+      if (result.aborted) {
+        for (const slug of tracked?.slugs ?? []) activeDownloadSlugsRef.current.delete(slug);
+      } else if (result.failed.length > 0 && comic) {
+        if (tracked) {
+          // Chương thiếu ảnh: tải lại bằng đường thường (có URL dự phòng + proxy).
+          downloadQueueRef.current.push(
+            ...result.failed.map((chapterSlug) => ({
+              chapterSlug,
+              comicInfo: comic,
+              isBatch: true,
+              noBg: true,
+            }))
+          );
+          persistQueue();
+        } else {
+          enqueueDownloads(result.failed, comic, true, true);
+        }
+      }
+      if (result.done.length > 0) refreshOffline();
+      if (batchActiveRef.current) updateBatchState(null);
+      if (downloadQueueRef.current.length > 0) void processDownloadQueue();
+      finishBatchIfIdle();
+    },
+    [enqueueDownloads, finishBatchIfIdle, persistQueue, processDownloadQueue, refreshOffline, updateBatchState]
+  );
+
+  const sweepBgResultsRef = useRef<Promise<void> | null>(null);
+  const sweepBgResults = useCallback(() => {
+    // Một lượt quét tại một thời điểm để không xử lý trùng kết quả.
+    if (sweepBgResultsRef.current) return sweepBgResultsRef.current;
+    sweepBgResultsRef.current = takeBackgroundFetchResults()
+      .then((results) => results.forEach(handleBgResult))
+      .catch(() => {})
+      .finally(() => {
+        sweepBgResultsRef.current = null;
+      });
+    return sweepBgResultsRef.current;
+  }, [handleBgResult]);
+
+  // App mở lại (sau khi bị hệ điều hành đóng khi chạy nền): nhận kết quả
+  // các lượt tải nền đã xong, theo dõi các lượt còn chạy, rồi tải tiếp các
   // chương còn dở trong hàng đợi đã lưu.
   useEffect(() => {
-    const pending = loadPendingDownloads();
-    if (pending.length === 0) return;
-    const groups = new Map<string, { info: DownloadComicInfo; batch: string[]; single: string[] }>();
-    for (const p of pending) {
-      const key = p.comicInfo.slug;
-      const g = groups.get(key) ?? { info: p.comicInfo, batch: [], single: [] };
-      (p.isBatch ? g.batch : g.single).push(p.chapterSlug);
-      groups.set(key, g);
-    }
-    for (const g of groups.values()) {
-      if (g.batch.length) enqueueDownloads(g.batch, g.info, true);
-      if (g.single.length) enqueueDownloads(g.single, g.info, false);
-    }
-    showToast(`Tiếp tục tải ${pending.length} chương còn dở`);
+    void (async () => {
+      bgAvailableRef.current = await bgFetchAvailable();
+      await sweepBgResults();
+      const active = await listActiveBackgroundFetches().catch(() => []);
+      let added = 0;
+      for (const m of active) {
+        if (bgPendingRef.current.has(m.id)) continue;
+        const slugs = m.chapters.map((c) => c.chapterSlug);
+        slugs.forEach((slug) => activeDownloadSlugsRef.current.add(slug));
+        bgPendingRef.current.set(m.id, { slugs, comic: m.comic });
+        if (!batchActiveRef.current) {
+          batchActiveRef.current = true;
+          batchTotalRef.current = 0;
+          batchDoneRef.current = 0;
+          batchFailedRef.current = 0;
+        }
+        batchTotalRef.current += slugs.length;
+        added += slugs.length;
+      }
+      if (added > 0) updateBatchState(null);
+
+      // Chương đã nằm trong lượt tải nền sẽ bị bỏ qua (trùng).
+      const pending = loadPendingDownloads();
+      if (pending.length > 0) {
+        const groups = new Map<string, { info: DownloadComicInfo; batch: string[]; single: string[] }>();
+        for (const p of pending) {
+          const key = p.comicInfo.slug;
+          const g = groups.get(key) ?? { info: p.comicInfo, batch: [], single: [] };
+          (p.isBatch ? g.batch : g.single).push(p.chapterSlug);
+          groups.set(key, g);
+        }
+        let resumed = 0;
+        for (const g of groups.values()) {
+          if (g.batch.length) resumed += enqueueDownloads(g.batch, g.info, true);
+          if (g.single.length) resumed += enqueueDownloads(g.single, g.info, false);
+        }
+        if (resumed > 0) showToast(`Tiếp tục tải ${resumed} chương còn dở`);
+        else persistQueue();
+      }
+    })();
+
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.type === 'bgfetch-complete') void sweepBgResults();
+    };
+    navigator.serviceWorker?.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
   }, []);
 
-  // Màn hình bật lại thì xin giữ sáng lại (wake lock tự mất khi ẩn app).
+  // App xuống nền giữa lúc tải hàng loạt: chuyển phần còn lại sang tải nền.
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden' && queueRunningRef.current) {
+        void handOffToBackground();
+      }
+    };
+    document.addEventListener('visibilitychange', onHidden);
+    return () => document.removeEventListener('visibilitychange', onHidden);
+  }, [handOffToBackground]);
+
+  // Màn hình bật lại: xin giữ sáng lại (wake lock tự mất khi ẩn app) và
+  // nhận kết quả tải nền có thể đã về trong lúc app bị treo.
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && queueRunningRef.current) void acquireWakeLock();
+      if (document.visibilityState !== 'visible') return;
+      if (queueRunningRef.current) void acquireWakeLock();
+      void sweepBgResults();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, []);
+  }, [sweepBgResults]);
 
   const handleDeleteOfflineChapter = useCallback(
     async (chapterSlug: string) => {

@@ -151,4 +151,6 @@ export interface BatchDownloadProgress {
   failed: number;
   currentSlug: string | null;
   active: boolean;
+  /** Có lượt tải nền (Background Fetch) đang chạy. */
+  background?: boolean;
 }

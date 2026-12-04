@@ -1,4 +1,4 @@
-const CACHE_NAME = 'viettruyen-shell-v2';
+const CACHE_NAME = 'viettruyen-shell-v3';
 const API_CACHE = 'viettruyen-api-v1';
 const API_CACHE_MAX = 150;
 const NETWORK_TIMEOUT_MS = 4000;
@@ -14,7 +14,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== API_CACHE).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== API_CACHE && k !== BG_CACHE).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -129,3 +129,145 @@ function networkFirst(event, request) {
     event.waitUntil(network.catch(() => {}));
   });
 }
+
+// --- Background Fetch: tải chương nền (Chrome Android) ---
+// Trang (src/lib/bgfetch.ts) ghi manifest vào cache rồi đăng ký lượt tải;
+// ở đây ghép ảnh theo từng chương và lưu vào IndexedDB giống tải thường.
+
+const BG_CACHE = 'viettruyen-bgfetch';
+const OFFLINE_DB = 'viettruyen-offline-db';
+
+function openOfflineDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(OFFLINE_DB);
+    // DB chưa có (trang chưa mở lần nào): không tự tạo schema ở đây.
+    req.onupgradeneeded = () => req.transaction.abort();
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function putChapter(db, record) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('chapters', 'readwrite');
+    tx.objectStore('chapters').put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+async function readBlob(registration, url) {
+  try {
+    const record = await registration.match(url);
+    if (!record) return null;
+    const res = await record.responseReady;
+    if (!res || !res.ok) return null;
+    const blob = await res.blob();
+    return blob.size > 0 ? blob : null;
+  } catch {
+    return null;
+  }
+}
+
+async function notifyClients(message) {
+  const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const c of list) c.postMessage(message);
+}
+
+async function finishBackgroundFetch(event) {
+  const registration = event.registration;
+  const id = registration.id;
+  const cache = await caches.open(BG_CACHE);
+  const manifestRes = await cache.match('/__bgfetch/' + id);
+  const result = { id, comic: null, done: [], failed: [] };
+
+  if (manifestRes) {
+    const manifest = await manifestRes.json();
+    result.comic = manifest.comic;
+    let db = null;
+    try {
+      db = await openOfflineDb();
+    } catch {
+      db = null;
+    }
+    for (const ch of manifest.chapters) {
+      // Từng chương một để không giữ ảnh của cả lượt tải trong bộ nhớ.
+      const blobs = [];
+      let ok = Boolean(db) && db.objectStoreNames.contains('chapters');
+      for (const url of ch.urls) {
+        if (!ok) break;
+        const blob = await readBlob(registration, url);
+        if (!blob) ok = false;
+        else blobs.push(blob);
+      }
+      if (ok) {
+        try {
+          await putChapter(db, {
+            chapterSlug: ch.chapterSlug,
+            comicSlug: ch.comicSlug,
+            comicTitle: ch.comicTitle,
+            comicCoverUrl: ch.comicCoverUrl,
+            chapterTitle: ch.chapterTitle,
+            prevChapter: ch.prevChapter,
+            nextChapter: ch.nextChapter,
+            pageCount: blobs.length,
+            totalBytes: blobs.reduce((s, b) => s + b.size, 0),
+            downloadedAt: Date.now(),
+            images: blobs,
+          });
+        } catch {
+          ok = false;
+        }
+      }
+      (ok ? result.done : result.failed).push(ch.chapterSlug);
+    }
+    if (db) db.close();
+  }
+
+  await cache.put('/__bgfetch-result/' + id, new Response(JSON.stringify(result)));
+  await cache.delete('/__bgfetch/' + id);
+
+  const title =
+    result.failed.length === 0
+      ? `Đã tải xong ${result.done.length} chương`
+      : `Đã tải ${result.done.length} chương, ${result.failed.length} chương sẽ tải lại khi mở app`;
+  if (typeof event.updateUI === 'function') {
+    await event.updateUI({ title }).catch(() => {});
+  }
+  await notifyClients({ type: 'bgfetch-complete', id });
+}
+
+self.addEventListener('backgroundfetchsuccess', (event) => {
+  event.waitUntil(finishBackgroundFetch(event));
+});
+
+// Một vài ảnh lỗi: vẫn lưu các chương đủ ảnh, chương thiếu để app tải lại.
+self.addEventListener('backgroundfetchfail', (event) => {
+  event.waitUntil(finishBackgroundFetch(event));
+});
+
+self.addEventListener('backgroundfetchabort', (event) => {
+  const id = event.registration.id;
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(BG_CACHE);
+      await cache.put(
+        '/__bgfetch-result/' + id,
+        new Response(JSON.stringify({ id, done: [], failed: [], aborted: true }))
+      );
+      await cache.delete('/__bgfetch/' + id);
+      await notifyClients({ type: 'bgfetch-complete', id });
+    })()
+  );
+});
+
+self.addEventListener('backgroundfetchclick', (event) => {
+  event.waitUntil(
+    (async () => {
+      const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      if (list.length > 0) return list[0].focus();
+      return self.clients.openWindow('/#/library');
+    })()
+  );
+});

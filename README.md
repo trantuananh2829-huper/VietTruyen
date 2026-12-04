@@ -33,6 +33,11 @@
 
 Ảnh bìa và trang truyện tải thẳng từ CDN của nguồn (Cloudflare, có CORS, không chặn hotlink; trang đặt `referrer = no-referrer`). Chỉ khi CDN lỗi mới thử URL dự phòng rồi tới `/api/image` của server. Service worker lưu kết quả API: chương dùng stale-while-revalidate, danh sách/chi tiết ưu tiên mạng, quá 4s hoặc mất mạng thì dùng bản đã lưu.
 
+## Tải chương offline
+
+- App đang mở: tải trong trang, 4 ảnh song song, có timeout và thử lại; hàng đợi lưu trong `localStorage`, app bị đóng thì lần mở sau tải tiếp.
+- App xuống nền khi đang tải hàng loạt (Chrome Android): các chương còn lại được giao cho **Background Fetch**, trình duyệt tải tiếp kể cả khi app đóng, có thông báo tiến độ. Service worker ghép ảnh theo chương rồi lưu vào IndexedDB; chương thiếu ảnh được tải lại bằng cách thường khi mở app. Trình duyệt không hỗ trợ (iOS, Firefox) thì dùng hàng đợi đã lưu như trên.
+
 ## Chạy trên máy
 
 Cần Node.js 18 trở lên.
