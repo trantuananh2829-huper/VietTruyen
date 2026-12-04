@@ -162,8 +162,11 @@ export async function listOfflineComics(): Promise<OfflineComicRecord[]> {
 }
 
 export async function saveOfflineComic(comic: ComicDetail): Promise<void> {
-  let coverBlob: Blob | undefined;
-  if (comic.cover) {
+  // Đã có bìa từ lần tải chương trước thì dùng lại, không tải lại mỗi chương.
+  const existing = await getOfflineComic(comic.slug).catch(() => undefined);
+  let coverBlob: Blob | undefined =
+    existing?.coverBlob && existing.coverUrl === comic.cover ? existing.coverBlob : undefined;
+  if (!coverBlob && comic.cover) {
     try {
       coverBlob = await fetchImageBlobWithFallback(comic.cover, comic.fallbackCover);
     } catch {
@@ -219,17 +222,113 @@ export async function clearAllOfflineData(): Promise<void> {
   });
 }
 
-async function fetchImageBlobWithFallback(url: string, fallbackUrl?: string): Promise<Blob> {
+const IMAGE_TIMEOUT_MS = 30000;
+const IMAGE_ROUNDS = 4; // số vòng thử lại toàn bộ chuỗi nguồn cho 1 ảnh
+const CHAPTER_CONCURRENCY = 4;
+
+function abortError(): Error {
+  return new DOMException('Đã hủy', 'AbortError');
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(abortError());
+    const t = window.setTimeout(done, ms);
+    function done() {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }
+    function onAbort() {
+      window.clearTimeout(t);
+      reject(abortError());
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// Mất mạng (hoặc app vừa bị hệ điều hành treo khi chạy nền): đợi có mạng
+// và app hiện lại rồi mới tải tiếp, thay vì đốt hết lượt thử lại.
+function waitUntilReady(signal?: AbortSignal): Promise<void> {
+  const ready = () => navigator.onLine && document.visibilityState === 'visible';
+  if (ready()) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(abortError());
+    const check = () => {
+      if (!ready()) return;
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(abortError());
+    };
+    function cleanup() {
+      window.removeEventListener('online', check);
+      document.removeEventListener('visibilitychange', check);
+      signal?.removeEventListener('abort', onAbort);
+    }
+    window.addEventListener('online', check);
+    document.addEventListener('visibilitychange', check);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// Chỉ tính là "hủy" khi người dùng hủy; abort do timeout thì thử lại.
+function isAbort(_err: unknown, signal?: AbortSignal): boolean {
+  return Boolean(signal?.aborted);
+}
+
+async function fetchOnce(target: string, signal?: AbortSignal): Promise<Blob> {
+  // Tự ghép timeout + hủy (AbortSignal.any chưa có trên iOS cũ).
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), IMAGE_TIMEOUT_MS);
+  const onAbort = () => ctrl.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(target, { referrerPolicy: 'no-referrer', signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    if (!blob.size) throw new Error('Empty image');
+    return blob;
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+async function fetchImageBlobWithFallback(
+  url: string,
+  fallbackUrl?: string,
+  signal?: AbortSignal
+): Promise<Blob> {
   // CDN ảnh trả CORS "*" nên fetch thẳng được; lỗi mới đi qua proxy.
+  // Mỗi request có timeout để một kết nối treo không chặn cả chương.
+  const sources = imageSources(url, fallbackUrl);
   let lastErr: unknown = new Error('No image source');
-  for (const target of imageSources(url, fallbackUrl)) {
+  for (let round = 0; round < IMAGE_ROUNDS; round++) {
+    if (round > 0) await sleepAbortable(800 * 2 ** (round - 1), signal);
+    await waitUntilReady(signal);
+    for (const target of sources) {
+      try {
+        return await fetchOnce(target, signal);
+      } catch (err) {
+        if (isAbort(err, signal)) throw abortError();
+        lastErr = err;
+      }
+    }
+  }
+  throw lastErr;
+}
+
+async function fetchChapterWithRetry(chapterSlug: string, signal?: AbortSignal) {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleepAbortable(1500 * attempt, signal);
+    await waitUntilReady(signal);
     try {
-      const res = await fetch(target, { referrerPolicy: 'no-referrer' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      if (!blob.size) throw new Error('Empty image');
-      return blob;
+      return await fetchChapterContent(chapterSlug, signal);
     } catch (err) {
+      if (isAbort(err, signal)) throw abortError();
       lastErr = err;
     }
   }
@@ -239,28 +338,38 @@ async function fetchImageBlobWithFallback(url: string, fallbackUrl?: string): Pr
 export async function downloadChapterOffline(
   chapterSlug: string,
   comicInfo: { slug: string; title: string; cover: string; detail?: ComicDetail },
-  onProgress?: (done: number, total: number) => void
+  onProgress?: (done: number, total: number) => void,
+  signal?: AbortSignal
 ): Promise<OfflineChapterMeta> {
-  const chapter = await fetchChapterContent(chapterSlug);
+  const chapter = await fetchChapterWithRetry(chapterSlug, signal);
   const total = chapter.images.length;
   onProgress?.(0, total);
 
   const blobs: Blob[] = new Array(total);
   let completed = 0;
   let nextIdx = 0;
-  const concurrency = 3;
+  let failure: unknown = null;
 
   const worker = async () => {
-    while (nextIdx < total) {
+    while (nextIdx < total && !failure) {
       const current = nextIdx++;
       const img = chapter.images[current];
-      blobs[current] = await fetchImageBlobWithFallback(img.url, img.fallbackUrl);
+      try {
+        blobs[current] = await fetchImageBlobWithFallback(img.url, img.fallbackUrl, signal);
+      } catch (err) {
+        failure = failure ?? err;
+        return;
+      }
       completed++;
       onProgress?.(completed, total);
     }
   };
 
-  await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
+  await Promise.all(
+    Array.from({ length: Math.min(CHAPTER_CONCURRENCY, total) }, () => worker())
+  );
+  if (failure) throw failure;
+  if (signal?.aborted) throw abortError();
 
   const totalBytes = blobs.reduce((sum, b) => sum + b.size, 0);
   const record: OfflineChapterRecord = {
@@ -282,11 +391,48 @@ export async function downloadChapterOffline(
   await idbReq(tx.objectStore(STORE_CHAPTERS).put(record));
 
   if (comicInfo.detail) {
-    await saveOfflineComic(comicInfo.detail);
+    await saveOfflineComic(comicInfo.detail).catch(() => {});
   }
 
   const { images: _imgs, ...meta } = record;
   return meta;
+}
+
+// Xin trình duyệt giữ dữ liệu offline lâu dài (không tự xóa khi máy thiếu
+// bộ nhớ — iOS hay xóa dữ liệu web không được "persist").
+export async function requestPersistentStorage(): Promise<void> {
+  try {
+    if (navigator.storage?.persisted && !(await navigator.storage.persisted())) {
+      await navigator.storage.persist?.();
+    }
+  } catch {
+    // không hỗ trợ thì thôi
+  }
+}
+
+// Hàng đợi tải lưu lại để app bị đóng/giết khi chạy nền vẫn tải tiếp được.
+const PENDING_DOWNLOADS_KEY = 'vt_pending_downloads_v1';
+
+export interface PendingDownload {
+  chapterSlug: string;
+  comicInfo: { slug: string; title: string; cover: string };
+  isBatch: boolean;
+}
+
+export function loadPendingDownloads(): PendingDownload[] {
+  return readJson<PendingDownload[]>(PENDING_DOWNLOADS_KEY, []);
+}
+
+export function savePendingDownloads(items: PendingDownload[]): void {
+  if (items.length === 0) {
+    try {
+      localStorage.removeItem(PENDING_DOWNLOADS_KEY);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  writeJson(PENDING_DOWNLOADS_KEY, items);
 }
 
 export function formatBytes(bytes: number): string {
