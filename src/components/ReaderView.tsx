@@ -10,7 +10,7 @@ import type {
   HistoryEntry,
   OfflineChapterMeta,
 } from '../types';
-import { fetchChapterContent, fetchComicDetail, proxyImageUrl } from '../lib/api';
+import { fetchChapterContent, fetchComicDetail, imageSources } from '../lib/api';
 import { getOfflineChapter, getOfflineComic } from '../lib/storage';
 import { ChapterRowSkeleton, ReaderPageSkeleton } from './Skeleton';
 
@@ -43,8 +43,8 @@ interface ReaderViewProps {
 
 interface RenderImage {
   index: number;
-  src: string;
-  fallbackSrc?: string;
+  // Nguồn ảnh theo thứ tự ưu tiên: CDN trực tiếp → URL dự phòng → proxy.
+  sources: string[];
 }
 
 interface LoadedChapter {
@@ -73,8 +73,9 @@ function ReaderPageImage({
   onVisible: (chapterSlug: string, index: number) => void;
   onMeasure: (chapterSlug: string, index: number, height: number) => void;
 }) {
-  const [src, setSrc] = useState(image.src);
-  const [usedFallback, setUsedFallback] = useState(false);
+  const sourcesKey = image.sources.join('\n');
+  const [sourceIdx, setSourceIdx] = useState(0);
+  const [src, setSrc] = useState(image.sources[0] ?? '');
   const [failed, setFailed] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -89,8 +90,8 @@ function ReaderPageImage({
   const isEdgePage = image.index < 2 || image.index === totalImages - 1;
 
   useEffect(() => {
-    setSrc(image.src);
-    setUsedFallback(false);
+    setSourceIdx(0);
+    setSrc(image.sources[0] ?? '');
     setFailed(false);
     setLoaded(false);
     setAutoRetried(false);
@@ -99,7 +100,7 @@ function ReaderPageImage({
     return () => {
       if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
     };
-  }, [image.src]);
+  }, [sourcesKey]);
 
   // Đo chiều cao thật của trang khi ảnh đã về (hoặc khi thu gọn quảng cáo):
   // dùng để bù cuộn khi chương cũ phía trên bị bỏ khỏi DOM. Không đo bằng
@@ -128,9 +129,9 @@ function ReaderPageImage({
   }, [chapterSlug, image.index, onVisible]);
 
   const handleError = () => {
-    if (!usedFallback && image.fallbackSrc && image.fallbackSrc !== src) {
-      setUsedFallback(true);
-      setSrc(image.fallbackSrc);
+    if (sourceIdx + 1 < image.sources.length) {
+      setSourceIdx(sourceIdx + 1);
+      setSrc(image.sources[sourceIdx + 1]);
       return;
     }
     // Mạng chậm: tự thử lại 1 lần sau ~1,5s trước khi hiện nút "Tải lại".
@@ -150,8 +151,11 @@ function ReaderPageImage({
     setLoaded(false);
     setAutoRetried(false);
     setRetryCount((c) => c + 1);
-    const sep = image.src.includes('?') ? '&' : '?';
-    setSrc(`${image.src}${sep}_r=${Date.now()}`);
+    // Thử lại từ đầu chuỗi nguồn (CDN trực tiếp trước).
+    const first = image.sources[0] ?? '';
+    const sep = first.includes('?') ? '&' : '?';
+    setSourceIdx(0);
+    setSrc(first.startsWith('blob:') ? first : `${first}${sep}_r=${Date.now()}`);
   };
 
   const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
@@ -324,7 +328,7 @@ export function ReaderView({
           chapterTitle: offlineRec.chapterTitle,
           prevChapter: offlineRec.prevChapter,
           nextChapter: offlineRec.nextChapter,
-          images: urls.map((src, index) => ({ index, src })),
+          images: urls.map((src, index) => ({ index, sources: [src] })),
           isOffline: true,
           blobUrls: urls,
         };
@@ -343,8 +347,7 @@ export function ReaderView({
         nextChapter: data.nextChapter,
         images: data.images.map((img) => ({
           index: img.index,
-          src: proxyImageUrl(img.url),
-          fallbackSrc: img.fallbackUrl ? proxyImageUrl(img.fallbackUrl) : undefined,
+          sources: imageSources(img.url, img.fallbackUrl),
         })),
         isOffline: false,
         blobUrls: [],
@@ -496,7 +499,6 @@ export function ReaderView({
       chaptersRef.current = [];
     };
     // Chỉ chạy lại khi đổi chương mở đầu hoặc bấm Thử lại.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapterSlug, reloadKey, cleanupBlobs]);
 
   // Đảm bảo có danh sách chương + bìa truyện ngay cả khi mở thẳng từ
@@ -606,13 +608,13 @@ export function ReaderView({
     const urls: string[] = [];
     const imgs = activeChapter.images || [];
     for (let i = currentPage + 1; i <= currentPage + 2 && i < imgs.length; i++) {
-      urls.push(imgs[i].src);
+      urls.push(imgs[i].sources[0]);
     }
     if (activeChapter.nextChapter) {
       const next = chapters.find((c) => c.chapterSlug === activeChapter.nextChapter);
       if (next) {
         for (let i = 0; i < Math.min(2, next.images.length); i++) {
-          urls.push(next.images[i].src);
+          urls.push(next.images[i].sources[0]);
         }
       }
     }

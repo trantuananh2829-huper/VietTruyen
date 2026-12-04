@@ -6,12 +6,28 @@ import type {
   SuggestItem,
 } from '../types';
 
+function isLocalUrl(url: string): boolean {
+  return url.startsWith('blob:') || url.startsWith('data:') || url.startsWith('/');
+}
+
+// Đi vòng qua server (Vercel function): chậm hơn nhiều, chỉ dùng làm dự phòng
+// khi CDN ảnh không tới được trực tiếp (bị nhà mạng chặn, lỗi tạm thời...).
 export function proxyImageUrl(url?: string): string {
   if (!url) return '';
-  if (url.startsWith('blob:') || url.startsWith('data:') || url.startsWith('/api/')) {
-    return url;
-  }
+  if (isLocalUrl(url)) return url;
   return `/api/image?url=${encodeURIComponent(url)}`;
+}
+
+// Thứ tự thử ảnh: CDN gốc trực tiếp (Cloudflare, cache sẵn ở biên gần
+// người đọc) → URL dự phòng của nguồn → proxy qua server. Ảnh nguồn không
+// chặn hotlink và trang đặt referrer = no-referrer, nên tải thẳng được.
+export function imageSources(url?: string, fallbackUrl?: string): string[] {
+  if (!url) return fallbackUrl ? imageSources(fallbackUrl) : [];
+  if (isLocalUrl(url)) return [url];
+  const list = [url];
+  if (fallbackUrl && fallbackUrl !== url && !isLocalUrl(fallbackUrl)) list.push(fallbackUrl);
+  list.push(proxyImageUrl(url));
+  return list;
 }
 
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
