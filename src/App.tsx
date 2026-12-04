@@ -406,13 +406,21 @@ export default function App() {
    */
   const handOffToBackground = useCallback(async (): Promise<void> => {
     if (!bgAvailableRef.current || cancelBatchRef.current) return;
-    await handOffReady();
     const current = currentDownloadRef.current;
     const candidates = [
       ...(current?.isBatch && !current.noBg ? [current] : []),
       ...downloadQueueRef.current.filter((q) => q.isBatch && !q.noBg),
     ].filter((q) => chapterMetaRef.current.has(q.chapterSlug));
-    if (candidates.length === 0) return;
+    if (candidates.length === 0) {
+      // Chưa có chương nào sẵn danh sách ảnh: đợi lượt lấy trước rồi thử lại.
+      if (!prefetchingMetaRef.current) return;
+      await handOffReady();
+      if (document.visibilityState !== 'hidden') return;
+      const ready = downloadQueueRef.current.some(
+        (q) => q.isBatch && !q.noBg && chapterMetaRef.current.has(q.chapterSlug)
+      );
+      return ready ? handOffToBackground() : undefined;
+    }
 
     const handed = new Set(candidates.map((q) => q.chapterSlug));
     handed.forEach((slug) => handedOffRef.current.add(slug));
@@ -465,6 +473,7 @@ export default function App() {
       document.visibilityState === 'hidden' &&
       downloadQueueRef.current.some((q) => q.isBatch && !q.noBg)
     ) {
+      await handOffReady();
       await prefetchQueueMeta();
       if (document.visibilityState === 'hidden') return handOffToBackground();
     }
