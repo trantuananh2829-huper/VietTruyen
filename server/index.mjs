@@ -4,6 +4,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   BASE_URL,
   getGenres,
@@ -193,16 +195,20 @@ app.get('/api/image', async (req, res) => {
       return res.status(415).end();
     }
 
-    const arrayBuf = await upstream.arrayBuffer();
-    const buffer = Buffer.from(arrayBuf);
     res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Length', String(buffer.length));
+    const len = upstream.headers.get('content-length');
+    // fetch() tự giải nén nếu có Content-Encoding: khi đó độ dài gốc sai.
+    if (len && !upstream.headers.get('content-encoding')) res.setHeader('Content-Length', len);
     // Ảnh không bao giờ đổi với cùng 1 URL: cache dài + immutable để
     // lần đọc sau lấy thẳng từ CDN/trình duyệt, không qua proxy nữa.
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable, s-maxage=31536000, stale-while-revalidate=86400');
-    return res.send(buffer);
+    // Stream thẳng về client thay vì đợi tải xong cả ảnh rồi mới gửi.
+    if (!upstream.body) return res.end();
+    await pipeline(Readable.fromWeb(upstream.body), res);
+    return undefined;
   } catch {
-    return res.status(502).end();
+    if (!res.headersSent) return res.status(502).end();
+    return res.destroy();
   }
 });
 

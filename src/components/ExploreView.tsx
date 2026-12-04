@@ -3,7 +3,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Item, Pressable, Stagger, fadeUp } from '../lib/anim';
 import { ArrowCurve, ChevronLeft, ChevronRight, Flame, Moon, Play, RefreshCw, SlidersHorizontal, Sun, X } from './icons';
 import type { ComicSummary, FilterState, Genre, HistoryEntry } from '../types';
-import { fetchComicList, proxyImageUrl } from '../lib/api';
+import { fetchComicList } from '../lib/api';
+import { CoverImg } from './CoverImg';
 import { ComicCard } from './ComicCard';
 import { FilterSheet } from './FilterSheet';
 import { ResumeBannerSkeleton } from './Skeleton';
@@ -213,8 +214,8 @@ export function ExploreView({
                 hoverScale={1}
                 tapScale={0.98}
               >
-                <img
-                  src={proxyImageUrl(latestHistory.cover)}
+                <CoverImg
+                  url={latestHistory.cover}
                   alt={latestHistory.title}
                   className="resume-thumb"
                 />

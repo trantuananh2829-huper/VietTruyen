@@ -1,8 +1,8 @@
-import { useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Flame, WifiOff } from './icons';
 import type { ComicSummary } from '../types';
-import { proxyImageUrl } from '../lib/api';
+import { imageSources } from '../lib/api';
+import { useImageChain } from '../lib/useImageChain';
 import { fadeUp, spring } from '../lib/anim';
 
 interface ComicCardProps {
@@ -25,13 +25,8 @@ function teenTimeAgo(raw?: string): string {
 }
 
 export function ComicCard({ comic, badgeText, offlineCount, eager, onSelect }: ComicCardProps) {
-  const [useFallback, setUseFallback] = useState(false);
-  const [imgFailed, setImgFailed] = useState(false);
   const reduced = useReducedMotion();
-
-  const src = useFallback && comic.fallbackCover
-    ? proxyImageUrl(comic.fallbackCover)
-    : proxyImageUrl(comic.cover);
+  const [src, onImgError] = useImageChain(imageSources(comic.cover, comic.fallbackCover));
 
   // Nguồn đôi khi trả "Chapter 0" cho truyện chưa có chương thật: ẩn nhãn
   // này thay vì hiển thị gây khó hiểu.
@@ -54,7 +49,7 @@ export function ComicCard({ comic, badgeText, offlineCount, eager, onSelect }: C
       transition={spring}
     >
       <div className="comic-cover-wrap">
-        {!imgFailed && src ? (
+        {src ? (
           <motion.img
             src={src}
             alt={comic.title}
@@ -63,13 +58,7 @@ export function ComicCard({ comic, badgeText, offlineCount, eager, onSelect }: C
             className="comic-cover"
             variants={{ hover: { scale: 1.06 } }}
             transition={spring}
-            onError={() => {
-              if (!useFallback && comic.fallbackCover && comic.fallbackCover !== comic.cover) {
-                setUseFallback(true);
-              } else {
-                setImgFailed(true);
-              }
-            }}
+            onError={onImgError}
           />
         ) : (
           <div className="comic-cover-placeholder">{comic.title.slice(0, 2).toUpperCase()}</div>

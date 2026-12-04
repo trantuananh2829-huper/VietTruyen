@@ -7,7 +7,7 @@ import type {
   OfflineChapterRecord,
   OfflineComicRecord,
 } from '../types';
-import { fetchChapterContent, proxyImageUrl } from './api';
+import { fetchChapterContent, imageSources } from './api';
 
 const KEYS = {
   favorites: 'vt_favorites_v1',
@@ -165,8 +165,7 @@ export async function saveOfflineComic(comic: ComicDetail): Promise<void> {
   let coverBlob: Blob | undefined;
   if (comic.cover) {
     try {
-      const res = await fetch(proxyImageUrl(comic.cover));
-      if (res.ok) coverBlob = await res.blob();
+      coverBlob = await fetchImageBlobWithFallback(comic.cover, comic.fallbackCover);
     } catch {
       // optional cover blob
     }
@@ -221,22 +220,20 @@ export async function clearAllOfflineData(): Promise<void> {
 }
 
 async function fetchImageBlobWithFallback(url: string, fallbackUrl?: string): Promise<Blob> {
-  const tryFetch = async (target: string) => {
-    const res = await fetch(proxyImageUrl(target));
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const blob = await res.blob();
-    if (!blob.size) throw new Error('Empty image');
-    return blob;
-  };
-
-  try {
-    return await tryFetch(url);
-  } catch (err) {
-    if (fallbackUrl && fallbackUrl !== url) {
-      return await tryFetch(fallbackUrl);
+  // CDN ảnh trả CORS "*" nên fetch thẳng được; lỗi mới đi qua proxy.
+  let lastErr: unknown = new Error('No image source');
+  for (const target of imageSources(url, fallbackUrl)) {
+    try {
+      const res = await fetch(target, { referrerPolicy: 'no-referrer' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      if (!blob.size) throw new Error('Empty image');
+      return blob;
+    } catch (err) {
+      lastErr = err;
     }
-    throw err;
   }
+  throw lastErr;
 }
 
 export async function downloadChapterOffline(

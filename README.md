@@ -29,6 +29,10 @@
 - **Backend:** Express (`server/index.mjs`) làm API và proxy ảnh; `server/scraper.mjs` lấy dữ liệu từ nguồn truyện bằng `cheerio` + `impit`.
 - **Lưu trữ:** `localStorage` (cài đặt, theo dõi, lịch sử) và IndexedDB (chương offline).
 
+## Tải ảnh
+
+Ảnh bìa và trang truyện tải thẳng từ CDN của nguồn (Cloudflare, có CORS, không chặn hotlink; trang đặt `referrer = no-referrer`). Chỉ khi CDN lỗi mới thử URL dự phòng rồi tới `/api/image` của server. Service worker lưu kết quả API: chương dùng stale-while-revalidate, danh sách/chi tiết ưu tiên mạng, quá 4s hoặc mất mạng thì dùng bản đã lưu.
+
 ## Chạy trên máy
 
 Cần Node.js 18 trở lên.
@@ -73,7 +77,7 @@ npm start       # Express phục vụ dist/ và /api tại cổng 3001
 | `GET /api/suggest?q=` | Gợi ý tìm kiếm |
 | `GET /api/comic/:slug` | Chi tiết truyện và danh sách chương |
 | `GET /api/chapter/:chapterSlug` | Ảnh của một chương |
-| `GET /api/image?url=` | Proxy ảnh (cache lâu) |
+| `GET /api/image?url=` | Proxy ảnh (stream, cache lâu) — chỉ dùng dự phòng |
 
 ## Cấu trúc thư mục
 

@@ -10,7 +10,8 @@ import type {
   HistoryEntry,
   OfflineChapterMeta,
 } from '../types';
-import { fetchChapterContent, fetchComicDetail, proxyImageUrl } from '../lib/api';
+import { fetchChapterContent, fetchComicDetail, imageSources } from '../lib/api';
+import { useImageChain } from '../lib/useImageChain';
 import { getOfflineComic } from '../lib/storage';
 import { DetailHeroSkeleton } from './Skeleton';
 
@@ -52,6 +53,7 @@ export function ComicDetailView({
   onSelectGenre,
 }: ComicDetailViewProps) {
   const [comic, setComic] = useState<ComicDetail | null>(null);
+  const [coverSrc, onCoverError] = useImageChain(imageSources(comic?.cover, comic?.fallbackCover));
   const [offlineMode, setOfflineMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -289,11 +291,12 @@ export function ComicDetailView({
             >
               <div
                 className="detail-backdrop"
-                style={{ backgroundImage: `url("${proxyImageUrl(comic.cover)}")` }}
+                style={coverSrc ? { backgroundImage: `url("${coverSrc}")` } : undefined}
               />
               <div className="detail-hero-inner">
                 <motion.img
-                  src={proxyImageUrl(comic.cover)}
+                  src={coverSrc || undefined}
+                  onError={onCoverError}
                   alt={comic.title}
                   className="detail-poster"
                   variants={scaleIn}

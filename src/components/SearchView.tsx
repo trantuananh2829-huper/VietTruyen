@@ -3,7 +3,8 @@ import { motion } from 'motion/react';
 import { Item, Pressable, Stagger, fadeUp, spring } from '../lib/anim';
 import { Clock, Search, Trash2, X } from './icons';
 import type { ComicSummary, Genre, SuggestItem } from '../types';
-import { fetchSearchComics, fetchSuggestions, proxyImageUrl } from '../lib/api';
+import { fetchSearchComics, fetchSuggestions } from '../lib/api';
+import { CoverImg } from './CoverImg';
 import { addRecentSearch, clearRecentSearches, loadRecentSearches } from '../lib/storage';
 import { ComicCard } from './ComicCard';
 import { SuggestSkeleton } from './Skeleton';
@@ -140,7 +141,7 @@ export function SearchView({ genres, offlineCounts, onOpenComic, onPickGenre }: 
                 className="suggest-row"
                 onClick={() => onOpenComic(item.slug)}
               >
-                <img src={proxyImageUrl(item.cover)} alt={item.title} className="suggest-thumb" />
+                <CoverImg url={item.cover} alt={item.title} className="suggest-thumb" />
                 <div className="suggest-meta">
                   <strong>{item.title}</strong>
                   {item.altTitle && <span className="suggest-alt">{item.altTitle}</span>}

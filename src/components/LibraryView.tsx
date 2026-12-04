@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Item, Pressable, Stagger, fadeUp, spring } from '../lib/anim';
 import { Bookmark, Clock, Download, Play, Search, Trash2, WifiOff } from './icons';
 import type { FavoriteEntry, HistoryEntry, OfflineChapterMeta } from '../types';
-import { proxyImageUrl } from '../lib/api';
+import { CoverImg } from './CoverImg';
 import { formatBytes, formatRelativeTime } from '../lib/storage';
 import { ComicCard } from './ComicCard';
 import { HistoryRowSkeleton } from './Skeleton';
@@ -233,8 +233,8 @@ export function LibraryView({
                     hoverScale={1}
                     tapScale={0.96}
                   >
-                    <img
-                      src={proxyImageUrl(item.cover)}
+                    <CoverImg
+                      url={item.cover}
                       alt={item.title}
                       className="history-thumb"
                     />
@@ -304,8 +304,8 @@ export function LibraryView({
                         hoverScale={1}
                         tapScale={0.98}
                       >
-                        <img
-                          src={proxyImageUrl(group.comicCoverUrl)}
+                        <CoverImg
+                          url={group.comicCoverUrl}
                           alt={group.comicTitle}
                           className="history-thumb"
                         />
