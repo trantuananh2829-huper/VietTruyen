@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  ChapterContent,
   ComicDetail,
   FavoriteEntry,
   HistoryEntry,
@@ -320,7 +321,7 @@ async function fetchImageBlobWithFallback(
   throw lastErr;
 }
 
-async function fetchChapterWithRetry(chapterSlug: string, signal?: AbortSignal) {
+export async function fetchChapterWithRetry(chapterSlug: string, signal?: AbortSignal) {
   let lastErr: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt > 0) await sleepAbortable(1500 * attempt, signal);
@@ -339,9 +340,10 @@ export async function downloadChapterOffline(
   chapterSlug: string,
   comicInfo: { slug: string; title: string; cover: string; detail?: ComicDetail },
   onProgress?: (done: number, total: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  preloaded?: ChapterContent
 ): Promise<OfflineChapterMeta> {
-  const chapter = await fetchChapterWithRetry(chapterSlug, signal);
+  const chapter = preloaded ?? (await fetchChapterWithRetry(chapterSlug, signal));
   const total = chapter.images.length;
   onProgress?.(0, total);
 
