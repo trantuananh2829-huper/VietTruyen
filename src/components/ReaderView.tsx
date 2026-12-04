@@ -15,6 +15,7 @@ import { getOfflineChapter, getOfflineComic } from '../lib/storage';
 import { ChapterRowSkeleton, ReaderPageSkeleton } from './Skeleton';
 
 const PROMO_ASPECT = 1.9; // ảnh quảng cáo/banner ngang ở đầu hoặc cuối chương
+const MAX_AUTO_RETRIES = 3;
 const MAX_LOADED_CHAPTERS = 3; // tối đa số chương giữ trong DOM khi đọc liền mạch
 
 interface ReaderViewProps {
@@ -79,7 +80,10 @@ function ReaderPageImage({
   const [failed, setFailed] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [loaded, setLoaded] = useState(false);
-  const [autoRetried, setAutoRetried] = useState(false);
+  const [autoRetries, setAutoRetries] = useState(0);
+  // Đổi key để gắn lại thẻ <img> (tải lại) mà không phải đổi URL — giữ URL
+  // sạch để vẫn trúng cache của CDN.
+  const [attempt, setAttempt] = useState(0);
   const [promoCollapsed, setPromoCollapsed] = useState(false);
   const [promoChecked, setPromoChecked] = useState(false);
   const elRef = useRef<HTMLDivElement | null>(null);
@@ -94,7 +98,7 @@ function ReaderPageImage({
     setSrc(image.sources[0] ?? '');
     setFailed(false);
     setLoaded(false);
-    setAutoRetried(false);
+    setAutoRetries(0);
     setPromoCollapsed(false);
     setPromoChecked(false);
     return () => {
@@ -134,13 +138,20 @@ function ReaderPageImage({
       setSrc(image.sources[sourceIdx + 1]);
       return;
     }
-    // Mạng chậm: tự thử lại 1 lần sau ~1,5s trước khi hiện nút "Tải lại".
-    if (!autoRetried) {
-      setAutoRetried(true);
+    // Hết nguồn: tự thử lại từ đầu chuỗi tối đa 3 lần (1,5s → 3s → 6s)
+    // trước khi hiện nút "Tải lại". Đang mất mạng thì đợi có mạng mới thử.
+    if (autoRetries < MAX_AUTO_RETRIES) {
+      const delay = 1500 * 2 ** autoRetries;
+      setAutoRetries(autoRetries + 1);
+      const restart = () => {
+        setSourceIdx(0);
+        setSrc(image.sources[0] ?? '');
+        setAttempt((a) => a + 1);
+      };
       retryTimerRef.current = window.setTimeout(() => {
-        const sep = src.includes('?') ? '&' : '?';
-        setSrc(`${src}${sep}_r=${Date.now()}`);
-      }, 1500);
+        if (navigator.onLine) restart();
+        else window.addEventListener('online', restart, { once: true });
+      }, delay);
       return;
     }
     setFailed(true);
@@ -149,14 +160,20 @@ function ReaderPageImage({
   const handleRetry = () => {
     setFailed(false);
     setLoaded(false);
-    setAutoRetried(false);
+    setAutoRetries(0);
     setRetryCount((c) => c + 1);
     // Thử lại từ đầu chuỗi nguồn (CDN trực tiếp trước).
-    const first = image.sources[0] ?? '';
-    const sep = first.includes('?') ? '&' : '?';
     setSourceIdx(0);
-    setSrc(first.startsWith('blob:') ? first : `${first}${sep}_r=${Date.now()}`);
+    setSrc(image.sources[0] ?? '');
+    setAttempt((a) => a + 1);
   };
+
+  // Có mạng lại thì tự tải lại các trang đã báo lỗi.
+  useEffect(() => {
+    if (!failed) return;
+    window.addEventListener('online', handleRetry);
+    return () => window.removeEventListener('online', handleRetry);
+  }, [failed]);
 
   const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     setLoaded(true);
@@ -211,6 +228,7 @@ function ReaderPageImage({
         <>
           {!loaded && <div className="skeleton-box reader-page-skeleton" aria-hidden="true" />}
           <img
+            key={attempt}
             src={src}
             alt={`Trang ${image.index + 1}`}
             loading={image.index < 2 ? 'eager' : 'lazy'}

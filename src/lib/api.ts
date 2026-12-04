@@ -30,8 +30,38 @@ export function imageSources(url?: string, fallbackUrl?: string): string[] {
   return list;
 }
 
+const RETRY_DELAYS_MS = [700, 1800];
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(t);
+        reject(new DOMException('Aborted', 'AbortError'));
+      },
+      { once: true }
+    );
+  });
+}
+
+// Nguồn hay chập chờn (502/503, rớt mạng di động): thử lại tối đa 2 lần
+// trước khi báo lỗi. Không thử lại khi 4xx hoặc khi người dùng đã rời trang.
+async function fetchWithRetry(url: string, signal?: AbortSignal): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(url, { signal });
+      if (res.status < 500 || attempt >= RETRY_DELAYS_MS.length) return res;
+    } catch (err) {
+      if (signal?.aborted || attempt >= RETRY_DELAYS_MS.length) throw err;
+    }
+    await wait(RETRY_DELAYS_MS[attempt], signal);
+  }
+}
+
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, { signal });
+  const res = await fetchWithRetry(url, signal);
   if (!res.ok) {
     // Server đã map lỗi sang tiếng Việt; chỉ dùng câu dự phòng khi
     // body lỗi không đọc được (tránh lộ mã lỗi kỹ thuật ra UI).
