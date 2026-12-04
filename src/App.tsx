@@ -384,9 +384,18 @@ export default function App() {
           }
         }
       };
-      await Promise.all([worker(), worker()]);
+      await Promise.all([worker(), worker(), worker(), worker()]);
     } finally {
       prefetchingMetaRef.current = false;
+    }
+  }, []);
+
+  // Đợi lượt lấy danh sách ảnh đang chạy (tối đa 2,5s) để chuyển được
+  // nhiều chương nhất có thể sang tải nền.
+  const handOffReady = useCallback(async () => {
+    const deadline = Date.now() + 2500;
+    while (prefetchingMetaRef.current && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 150));
     }
   }, []);
 
@@ -395,8 +404,9 @@ export default function App() {
    * các chương còn lại cho Background Fetch để trình duyệt tải tiếp kể cả
    * khi app bị treo/đóng. Khi app mở, tải thường vẫn nhanh hơn nhiều.
    */
-  const handOffToBackground = useCallback(async () => {
+  const handOffToBackground = useCallback(async (): Promise<void> => {
     if (!bgAvailableRef.current || cancelBatchRef.current) return;
+    await handOffReady();
     const current = currentDownloadRef.current;
     const candidates = [
       ...(current?.isBatch && !current.noBg ? [current] : []),
@@ -447,10 +457,21 @@ export default function App() {
       bgAvailableRef.current = false;
       downloadQueueRef.current.unshift(...failedBack);
     }
+    // Vẫn còn chương chưa có danh sách ảnh và app vẫn đang ẩn: lấy tiếp
+    // rồi chuyển nốt sang tải nền (hệ điều hành cho chạy thêm được bao
+    // lâu thì chuyển được bấy nhiêu; phần còn lại tải tiếp khi mở app).
+    if (
+      failedBack.length === 0 &&
+      document.visibilityState === 'hidden' &&
+      downloadQueueRef.current.some((q) => q.isBatch && !q.noBg)
+    ) {
+      await prefetchQueueMeta();
+      if (document.visibilityState === 'hidden') return handOffToBackground();
+    }
     persistQueue();
     if (batchActiveRef.current) updateBatchState(null);
     if (downloadQueueRef.current.length > 0) void processDownloadQueue();
-  }, [persistQueue, updateBatchState]);
+  }, [handOffReady, persistQueue, prefetchQueueMeta, updateBatchState]);
 
   const processDownloadQueue = useCallback(async () => {
     if (queueRunningRef.current) return;
@@ -585,10 +606,11 @@ export default function App() {
       );
       persistQueue();
       void requestPersistentStorage();
+      if (isBatch && !noBg) void prefetchQueueMeta();
       void processDownloadQueue();
       return fresh.length;
     },
-    [persistQueue, processDownloadQueue, updateBatchState]
+    [persistQueue, prefetchQueueMeta, processDownloadQueue, updateBatchState]
   );
 
   const handleDownloadChapter = useCallback(
